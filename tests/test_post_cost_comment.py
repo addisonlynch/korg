@@ -76,8 +76,9 @@ def test_several_logs_sum_into_one_comment(tmp_path: Path) -> None:
                                     "usage": {"input_tokens": 10, "output_tokens": 5}}]))
         logs.append(str(log))
     missing = str(tmp_path / "absent.json")
-    env = {"GH_TOKEN": "t", "GITHUB_REPOSITORY": "o/r"}
-    result = run("post-cost-comment", ["5", "reviewer", "opus", *logs, missing], stubs, env)
+    # "" is the orchestrator's log when its step never ran: the default path, absent here.
+    env = {"GH_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "RUNNER_TEMP": str(tmp_path)}
+    result = run("post-cost-comment", ["5", "reviewer", "opus", "", *logs, missing], stubs, env)
     assert result.returncode == 0
     body = json.loads((stubs / "curl_args").read_text().split(" -d ", 1)[1])["body"]
     assert "$1.75" in body

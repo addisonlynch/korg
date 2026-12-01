@@ -126,9 +126,9 @@ starts, and fails the job when one returns nothing, so no review is posted witho
   narrative. Your final message is your findings, each in the record shape above, plus any
   notes. With no linked ticket, or a failed fetch, the fitness reviewer's whole final message
   is "no ticket context; fitness check skipped", and the other two review without ticket text.
-- **The orchestrator** (`REVIEW_FINDINGS_DIR` is set): fetch the ticket as above and spawn
-  nothing. Read `fitness.md`, `correctness.md` and `altitude.md` in that directory as the three
-  reviewers' returns, and continue at § After collection.
+- **The orchestrator** (your prompt gives `REVIEWER FINDINGS`, a directory): fetch the ticket
+  as above and spawn nothing. Read `fitness.md`, `correctness.md` and `altitude.md` in that
+  directory as the three reviewers' returns, and continue at § After collection.
 
 ## After collection
 

@@ -16,7 +16,7 @@ on:
         type: string
         default: ''
       claude_executable:
-        description: Path to a Claude Code binary pre-installed on the self-hosted runner. Ignored on hosted runners, where the action installs its own.
+        description: Path to a Claude Code binary pre-installed on the self-hosted runner. Without it, and on hosted runners, the workflow installs a pinned one with npm.
         type: string
         default: ''
       human_reviewer:
@@ -185,9 +185,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
         run: .korg-harness/plugins/korg/bin/resolve-pr-model "$PR" review
-      # Self-hosted runners that share one $HOME collide on ~/.claude/downloads/ when Claude
-      # installs concurrently ("Text file busy"), so they reuse a pre-installed binary; otherwise
-      # it installs into the job's temp dir. The orchestrator uses the same binary.
+      # A self-hosted runner reuses its pre-installed binary; otherwise a pinned one installs into
+      # the job's temp dir. The orchestrator uses the same binary, so the action never installs
+      # its own into a $HOME that concurrent jobs share.
       - name: Install Claude Code for the reviewers
         id: cli
         if: steps.scope.outputs.wf == 'false'
@@ -221,7 +221,12 @@ jobs:
           out="$RUNNER_TEMP/review"
           mkdir -p "$out/findings"
           checklist=$(korg-config review.checklist)
-          case "$checklist" in /*) ;; *) checklist="$GITHUB_WORKSPACE/$checklist" ;; esac
+          [ -n "$checklist" ] || { echo "::error::review.checklist is not set in .korg.yml"; exit 1; }
+          case "$checklist" in
+            "~"*) checklist="$HOME${checklist#"~"}" ;;
+            /*) ;;
+            *) checklist="$GITHUB_WORKSPACE/$checklist" ;;
+          esac
           settings=$(jq -cn --arg mcp "$LINEAR_MCP" '{enableAllProjectMcpServers: true, permissions: {
             allow: ["Read", "Glob", "Grep", "Bash(korg-config*)", "Bash(gh pr diff*)", "Bash(gh pr view*)",
                     "Bash(pr-test-integrity-flag*)", "Bash(git log*)", "Bash(git show*)", "Bash(git diff*)", $mcp],
@@ -268,8 +273,6 @@ jobs:
           CI_STATUS_GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Unset on local runs, which is how the skill knows to skip check publishing.
           CHECK_RUN_ID: ${{ steps.check.outputs.check_run_id }}
-          # Set only here, which is how the skill knows to read findings rather than spawn.
-          REVIEW_FINDINGS_DIR: ${{ runner.temp }}/review/findings
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The reviewers' binary, so the orchestrator runs the same version.
@@ -286,11 +289,12 @@ jobs:
             --model ${{ steps.model.outputs.model }} --max-turns 80
             --plugin-dir ${{ github.workspace }}/.korg-harness/plugins/korg
             --setting-sources project,local
-            --settings '{"enableAllProjectMcpServers":true,"permissions":{"allow":["Skill","Bash(korg-config*)","Bash(gh api *)","Bash(gh pr diff*)","Bash(gh pr view*)","Bash(gh pr checks*)","Bash(pr-ci-status*)","Bash(gh pr comment*)","Bash(gh pr review*)","Bash(gh pr edit*)","Bash(pr-test-integrity-flag*)","Bash(publish-review-check close*)","Read","Glob","Grep","mcp__${{ inputs.linear_mcp_server }}"],"deny":["Write","Edit","Bash(git commit*)","Bash(git push*)","Bash(rm *)"]}}'
+            --settings '{"enableAllProjectMcpServers":true,"permissions":{"allow":["Skill","Bash(korg-config*)","Bash(gh api *)","Bash(gh pr diff*)","Bash(gh pr view*)","Bash(gh pr checks*)","Bash(pr-ci-status*)","Bash(gh pr comment*)","Bash(gh pr review*)","Bash(gh pr edit*)","Bash(publish-review-check close*)","Read","Glob","Grep","mcp__${{ inputs.linear_mcp_server }}"],"deny":["Write","Edit","Bash(git commit*)","Bash(git push*)","Bash(rm *)"]}}'
           show_full_output: true
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
+            REVIEWER FINDINGS: ${{ runner.temp }}/review/findings
 
             Review this PR by invoking the /korg:pr-review skill and following its instructions.
       - name: Upload execution logs
