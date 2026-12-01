@@ -1,6 +1,6 @@
 ---
 name: agent-ticket
-description: Work ONE specific Linear ticket - implement it and open a review-ready PR via /korg:open-pr --auto, then stop; or run one review fix round on a PR (--ci-respond). The caller supplies the ticket to implement; this skill does not pick. Use when the user invokes /korg:agent-ticket or asks an agent to work a specific ticket end to end.
+description: Work ONE specific Linear ticket - implement it and open a review-ready PR via /korg:open-pr --auto, then stop (--implement, or --ci-implement in CI); or run one review fix round on a PR (--ci-respond). The caller supplies the ticket to implement; this skill does not pick. Use when the user invokes /korg:agent-ticket or asks an agent to work a specific ticket end to end.
 ---
 
 # Agent Ticket
@@ -34,7 +34,10 @@ number `N`. Without `--ci-respond`, if it is empty, print `agent-ticket requires
 
 ## Flags
 
-- (no flag): local run in a worktree. Steps 1-4; you drive any fix round with `@claude`.
+A mode flag is required. With none, print `agent-ticket requires a mode — invoke as
+/korg:agent-ticket <TEAM>-N --implement` and exit non-zero before Step 1.
+
+- `--implement` (`-i`): local run in a worktree. Steps 1-4; you drive any fix round with `@claude`.
 - `--ci-implement`: unattended, on the GitHub Actions job checkout. Steps 1-4.
 - `--ci-respond`: one fix round on a PR (Step 5).
 
