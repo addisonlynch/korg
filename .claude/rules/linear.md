@@ -36,13 +36,15 @@ code change are exempt; when ambiguous, require criteria.
 
 ## Description formatting
 
-Descriptions are markdown; no HTML. A ticket filed by anything other than a human's
-interactive session (a CI job, the pr-review bot) opens with one italic line naming what filed
-it, and the PR or run it came from:
+Descriptions are markdown; no HTML. An agent creates a ticket only through `/korg:roadmap`,
+which writes its filer line and footer. A CI job or bot's filer line names itself and the PR or
+run it came from:
 
 ```markdown
 *This ticket was filed by the pr-review bot, from https://github.com/addisonlynch/korg/pull/12.*
 ```
+
+Only a ticket a human writes in Linear has no filer line.
 
 ## Labels
 
