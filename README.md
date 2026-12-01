@@ -43,6 +43,10 @@ commands:
   format_file: "ruff format {file}"
   # Optional. Run by agent-ticket inside each new local worktree; `{root}` as in test_one.
   worktree_setup: 'ln -sf "{root}/.env" .env && uv sync --locked'
+  # Optional. Run by `agent-ticket -ws --cleanup` inside the worktree before removing it, with
+  # the worktree's ports exported and `{root}` as in test_one: stop that worktree's servers, by
+  # its own ports only.
+  worktree_cleanup: 'lsof -ti :"$API_PORT" | xargs -r kill'
 
 rules:
   # What counts as a checkable acceptance criterion and which tests should exist; test-review
@@ -89,6 +93,11 @@ agent:
   # Optional. Project-specific steps agent-ticket follows where each says it applies: a skill to
   # load for a ticket label, how to capture evidence, a nudge to post after the PR opens.
   extensions: .korg/agent-ticket.md
+workspace:
+  # Optional. Dev-server ports `agent-ticket -ws` gives each ticket's worktree: NAME=BASE pairs,
+  # each NAME getting BASE + N % 100 (tickets 5 and 105 share ports), recorded in the
+  # worktree's .korg-ports.env and exported in its Rex tab.
+  ports: API_PORT=8000 VITE_PORT=5100
 ```
 
 The planning skills talk to Linear the way the project's Linear rule in `.claude/rules/` says
@@ -127,7 +136,7 @@ frontmatter and fills `consumed_by` with the parent ticket.
 | `/korg:to-tickets` | Break a PRD, parent issue or conversation into vertical-slice tickets with blocked-by links, after you approve the breakdown |
 | `/korg:open-pr` | `/korg:commit`, then open the PR with a structured description and request review |
 | `/korg:pr-review` | The review bot's instructions: correctness, fitness and altitude reviewers, one review, the `agent-review` check |
-| `/korg:agent-ticket` | Work one Linear ticket end to end: implement, open the PR, request review (`--implement`/`-i`; `--ci-implement` in CI); or one fix round (`--ci-respond`) |
+| `/korg:agent-ticket` | Work one Linear ticket end to end: implement, open the PR, request review (`--implement`/`-i`; `--ci-implement` in CI); or one fix round (`--ci-respond`); or open a ticket's worktree in a new Rex tab, and close it (`-ws`, `-ws --cleanup`) |
 | `/korg:groom-backlog` | Triage the backlog: stale, stuck, unready, mislabelled and duplicate tickets, and queue the ones whose blockers are done |
 
 Project rules in `.claude/rules/*.md` (with optional `paths:` frontmatter) and the root

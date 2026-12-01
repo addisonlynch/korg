@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Opens or closes a ticket's local workspace: the worktree .claude/worktrees/agent-<TEAM>-<N> on
+# branch agent/<TEAM>-<N>, with its own dev-server ports and one Rex tab.
+#
+#   agent-workspace open <TEAM>-<N>|<N>
+#   agent-workspace cleanup <TEAM>-<N>|<N> [--force]
+#
+# cleanup exits 3, changing nothing, when the worktree holds uncommitted or unpushed work;
+# --force is the human's confirmation to discard it.
+set -euo pipefail
+
+usage() {
+  echo "usage: agent-workspace open|cleanup <TEAM>-<N>|<N> [--force]" >&2
+  exit 2
+}
+[ $# -ge 2 ] || usage
+cmd=$1 raw=$2
+shift 2
+force=
+for a in "$@"; do
+  [ "$a" = --force ] && [ "$cmd" = cleanup ] || usage
+  force=1
+done
+[ "$cmd" = open ] || [ "$cmd" = cleanup ] || usage
+
+team=$(korg-config linear.team)
+[ -n "$team" ] || { echo "agent-workspace: linear.team is unset in .korg.yml" >&2; exit 2; }
+n=${raw#"$team"-}
+[[ "$n" =~ ^[0-9]+$ ]] || { echo "agent-workspace: ticket id must be <N> or $team-<N>, got: $raw" >&2; exit 2; }
+n=$((10#$n))
+
+root=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+wt="$root/.claude/worktrees/agent-$team-$n"
+br="agent/$team-$n"
+ports_file="$wt/.korg-ports.env"
+default=$(git -C "$root" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)
+default=${default#origin/}
+
+if [ "$cmd" = cleanup ]; then
+  [ -d "$wt" ] || { echo "agent-workspace: no worktree at $wt" >&2; exit 1; }
+  # Unpushed is judged against the last fetch of the ticket's branch, or of the default branch
+  # when it was never pushed: a stale ref can only ask for confirmation, never skip it.
+  base="origin/$default"
+  git -C "$root" rev-parse -q --verify "refs/remotes/origin/$br" >/dev/null && base="origin/$br"
+  dirty=$(git -C "$wt" status --porcelain)
+  unpushed=$(git -C "$root" log --oneline "$base..$br")
+  if [ -z "$force" ] && { [ -n "$dirty" ] || [ -n "$unpushed" ]; }; then
+    echo "agent-workspace: $wt has unpublished work; nothing was changed." >&2
+    [ -z "$dirty" ] || printf 'Uncommitted:\n%s\n' "$dirty" >&2
+    [ -z "$unpushed" ] || printf 'Not on %s:\n%s\n' "$base" "$unpushed" >&2
+    echo "Rerun with --force to discard it." >&2
+    exit 3
+  fi
+  cleanup=$(korg-config commands.worktree_cleanup)
+  if [ -n "$cleanup" ]; then
+    (
+      cd "$wt"
+      set -a
+      # shellcheck disable=SC1090
+      [ ! -f "$ports_file" ] || . "$ports_file"
+      set +a
+      bash -c "${cleanup//\{root\}/$root}"
+    ) || { echo "agent-workspace: commands.worktree_cleanup failed; worktree kept" >&2; exit 1; }
+  fi
+  git -C "$root" worktree remove --force "$wt"
+  git -C "$root" branch -D "$br"
+  echo "agent-workspace: removed $wt and branch $br" >&2
+  exit 0
+fi
+
+# Before the worktree exists, so a bad entry creates nothing.
+ports=()
+for pair in $(korg-config workspace.ports); do
+  name=${pair%%=*} portbase=${pair#*=}
+  [[ "$name" =~ ^[A-Z_][A-Z0-9_]*$ && "$portbase" =~ ^[0-9]+$ ]] \
+    || { echo "agent-workspace: workspace.ports entry must be NAME=BASE, got: $pair" >&2; exit 2; }
+  ports+=("$name=$((portbase + n % 100))")
+done
+
+if [ -d "$wt" ]; then
+  echo "agent-workspace: reusing $wt" >&2
+else
+  git -C "$root" fetch -q origin "$default"
+  start="origin/$default"
+  # ls-remote exits 2 for a branch origin lacks; anything else non-zero is a failed read.
+  rc=0
+  git -C "$root" ls-remote -q --exit-code origin "refs/heads/$br" >/dev/null || rc=$?
+  case $rc in
+    0) git -C "$root" fetch -q origin "$br" && start=FETCH_HEAD ;;
+    2) ;;
+    *) echo "agent-workspace: could not read origin for $br" >&2; exit 1 ;;
+  esac
+  git -C "$root" worktree add -q --no-track "$wt" -b "$br" "$start"
+  setup=$(korg-config commands.worktree_setup)
+  if [ -n "$setup" ]; then
+    (cd "$wt" && bash -c "${setup//\{root\}/$root}") \
+      || { echo "agent-workspace: commands.worktree_setup failed in $wt" >&2; exit 1; }
+  fi
+fi
+
+printf '%s\n' ${ports[@]+"${ports[@]}"} > "$ports_file"
+# info/exclude is shared by every worktree, so the ports file never shows as uncommitted work.
+exclude=$(git -C "$root" rev-parse --path-format=absolute --git-path info/exclude)
+mkdir -p "$(dirname "$exclude")"
+grep -qxF .korg-ports.env "$exclude" 2>/dev/null || echo .korg-ports.env >> "$exclude"
+
+if [ -z "${REX_SESSION:-}" ]; then
+  echo "agent-workspace: warning: not in a Rex session; no tab opened. Worktree: $wt" >&2
+  exit 0
+fi
+rex window new -s "$REX_SESSION" "$team-$n" --cwd "$wt" -- env ${ports[@]+"${ports[@]}"} "${SHELL:-bash}" >/dev/null
+echo "agent-workspace: opened $wt in a new Rex tab ${ports[*]:-}" >&2

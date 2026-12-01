@@ -1,13 +1,13 @@
 ---
 name: agent-ticket
-description: Work ONE specific Linear ticket - implement it (or, for a parent ticket, each of its children in order) and open a review-ready PR via /korg:open-pr --auto, then stop (--implement, or --ci-implement in CI); or run one review fix round on a PR (--ci-respond). The caller supplies the ticket to implement; this skill does not pick. Use when the user invokes /korg:agent-ticket or asks an agent to work a specific ticket end to end.
+description: Work ONE specific Linear ticket - implement it (or, for a parent ticket, each of its children in order) and open a review-ready PR via /korg:open-pr --auto, then stop (--implement, or --ci-implement in CI); or run one review fix round on a PR (--ci-respond); or open or close a ticket's local worktree in a Rex tab (-ws, -ws --cleanup). The caller supplies the ticket to implement; this skill does not pick. Use when the user invokes /korg:agent-ticket or asks an agent to work a specific ticket end to end.
 ---
 
 # Agent Ticket
 
 Names like `linear.team` are keys of the project's `.korg.yml`; `korg-config <key>` prints one.
 If `linear.team`, `linear.workspace` or `linear.owner` is unset, stop: the project has not
-configured korg's agent layer. Relative paths in it are from the project root, and a leading `~`
+configured korg's agent layer. `-ws` needs only `linear.team`. Relative paths in it are from the project root, and a leading `~`
 is expanded. Talk to Linear the way the project's Linear rule in `.claude/rules/` says, and
 address teams, labels and states by name, never by id. Below, `<TEAM>` is `linear.team` and "the
 owner" is the Linear user named `linear.owner`, resolved by name. The default branch is
@@ -23,6 +23,8 @@ Optional keys:
   capture evidence, a nudge to post after the PR opens); see Step 2.
 - `evidence`: the change types whose PR must carry run output (see Step 3).
 - `planning.hazards`: what an unattended run must never do (see the decision gate).
+- `workspace.ports`, `commands.worktree_cleanup`: the `-ws` mode's per-ticket ports and server
+  stop (see Workspace).
 
 ## Inputs
 
@@ -40,6 +42,8 @@ A mode flag is required. With none, print `agent-ticket requires a mode — invo
 - `--implement` (`-i`): local run in a worktree. Steps 1-4; you drive any fix round with `@claude`.
 - `--ci-implement`: unattended, on the GitHub Actions job checkout. Steps 1-4.
 - `--ci-respond`: one fix round on a PR (Step 5).
+- `-ws`: open the ticket's worktree in a new Rex tab; with `--cleanup`, close it. Only the
+  Workspace section below applies.
 
 Both CI modes follow [`reference/ci-modes.md`](reference/ci-modes.md) as well. A parent ticket
 takes the epic route in Step 2.
@@ -62,6 +66,18 @@ Write a state and its assignee in **one** issue update, never two: a partial fai
 the state without sending the notification. CI talks to Linear as an app actor, so the assignment
 is what reaches the owner's inbox. A state this skill needs that the team lacks is an error: say
 which, and exit non-zero.
+
+## Workspace (`-ws`)
+
+No Linear read or write, gate or PR. Run `agent-workspace open <TEAM>-N`: it creates the
+worktree (from `origin/agent/<TEAM>-N` when pushed, else the default branch), runs
+`commands.worktree_setup`, writes the ports and opens one Rex tab there. Report its stderr and
+exit with its code.
+
+With `--cleanup`, run `agent-workspace cleanup <TEAM>-N`. Exit 3 means the worktree holds
+uncommitted or unpushed work, listed on stderr, and nothing changed: show the list and ask the
+human whether to discard it. Only on a yes in this session, rerun with `--force`; on a no, exit 0
+with nothing changed.
 
 ## Step 1: resolve and validate the ticket
 
