@@ -120,8 +120,8 @@ note at the top that inline posting failed.
      bypassed>` per the provenance check in `SKILL.md`. A clean provenance read produces no
      line: the summary has no `Provenance: clean` form.
    - **Sixth line, present only when the altitude reviewer returned a `[criteria]` note:**
-     `Criteria: over-specified: <criterion>, reachable with <the smaller shape>` per its roster
-     entry in `reference/fan-out.md`. **Never gating**: unlike the evidence and provenance lines,
+     `Criteria: over-specified: <criterion>, reachable with <the smaller shape>` per its agent
+     definition, `agents/altitude-reviewer.md`. **Never gating**: unlike the evidence and provenance lines,
      this one does not affect the verdict. Only the human can amend a ticket, so it is
      information for them, not work for a fix round.
    - **Seventh line, present only when the fitness reviewer returned an `[unmet-human]` note:**

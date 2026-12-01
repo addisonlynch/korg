@@ -1,0 +1,31 @@
+{
+  "type": "object",
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": { "enum": ["[blocker]", "[fix here]", "[follow-up]", "[nit]"] },
+          "path": { "type": "string" },
+          "line": { "type": "integer" },
+          "start_line": { "type": "integer" },
+          "body": { "type": "string" }
+        },
+        "required": ["label", "path", "line", "body"]
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": { "enum": ["[unmet-human]", "[criteria]", "[unchecked]"] },
+          "text": { "type": "string" }
+        },
+        "required": ["kind", "text"]
+      }
+    }
+  },
+  "required": ["findings", "notes"]
+}

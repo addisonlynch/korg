@@ -64,3 +64,23 @@ def test_other_phases_post_their_own_comment(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert calls == []
     assert posted
+
+
+def test_several_logs_sum_into_one_comment(tmp_path: Path) -> None:
+    stubs = stub_dir(tmp_path, {"gh": GH_STUB, "curl": CURL_STUB})
+    logs = []
+    for i, cost in enumerate([0.5, 0.25, 1.0]):
+        log = tmp_path / f"log{i}.json"
+        log.write_text(json.dumps([{"type": "system"}, {"type": "result", "total_cost_usd": cost,
+                                    "num_turns": 2, "duration_ms": 30000,
+                                    "usage": {"input_tokens": 10, "output_tokens": 5}}]))
+        logs.append(str(log))
+    missing = str(tmp_path / "absent.json")
+    env = {"GH_TOKEN": "t", "GITHUB_REPOSITORY": "o/r"}
+    result = run("post-cost-comment", ["5", "reviewer", "opus", *logs, missing], stubs, env)
+    assert result.returncode == 0
+    body = json.loads((stubs / "curl_args").read_text().split(" -d ", 1)[1])["body"]
+    assert "$1.75" in body
+    assert "Tokens: 30 in / 15 out" in body
+    assert "Turns: 6 · Duration: 1m 30s" in body
+    assert "Sessions: 3" in body

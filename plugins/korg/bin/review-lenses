@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# The reviewer lenses a PR gets, and the gate that each one returned findings.
+#
+# Usage:   review-lenses <pr-number> [<findings-dir>]
+# Env:     GH_TOKEN, GITHUB_REPOSITORY — for the PR read (required)
+#          GITHUB_OUTPUT               — `lenses` (space-separated) and `ticket` appended, when set
+# Config:  linear.team                 — the team key ticket ids are matched on
+# Output:  the lenses, one per line: correctness and altitude always, fitness first when the PR
+#          links a ticket, by a `[<TEAM>-N]` title prefix or an `agent/<TEAM>-N` head branch (the
+#          rule in skills/pr-review/reference/fan-out.md).
+# Exit:    with <findings-dir>, 1 unless every lens has a <findings-dir>/<lens>.json holding a
+#          findings object. Any failed read exits non-zero.
+set -euo pipefail
+
+pr="${1:?usage: review-lenses <pr-number> [<findings-dir>]}"
+dir="${2:-}"
+: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+: "${GH_TOKEN:?GH_TOKEN is required}"
+team=$(korg-config linear.team)
+[ -n "$team" ] || { echo "::error::linear.team is not set in .korg.yml"; exit 1; }
+
+# curl rather than `gh`, as resolve-pr-model: a self-hosted runner may not resolve `gh` this
+# early in a job.
+pull=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+  "https://api.github.com/repos/$GITHUB_REPOSITORY/pulls/$pr") \
+  || { echo "::error::could not read PR #$pr"; exit 1; }
+ticket=$(jq -r '.title' <<<"$pull" | grep -oE "^\[$team-[0-9]+\]" | tr -d '[]' || true)
+[ -n "$ticket" ] || ticket=$(jq -r '.head.ref' <<<"$pull" | grep -oE "^agent/$team-[0-9]+$" | cut -d/ -f2 || true)
+
+lenses="correctness altitude"
+[ -z "$ticket" ] || lenses="fitness $lenses"
+
+[ -z "${GITHUB_OUTPUT:-}" ] || printf 'lenses=%s\nticket=%s\n' "$lenses" "$ticket" >> "$GITHUB_OUTPUT"
+tr ' ' '\n' <<<"$lenses"
+[ -n "$dir" ] || exit 0
+
+failed=0
+for lens in $lenses; do
+  f="$dir/$lens.json"
+  if [ ! -s "$f" ]; then
+    echo "::error::the $lens reviewer left no findings ($f is missing or empty)"; failed=1
+  elif ! jq -e 'has("findings") and has("notes")' "$f" >/dev/null 2>&1; then
+    echo "::error::the $lens reviewer's findings are not a findings object ($f)"; failed=1
+  fi
+done
+exit "$failed"
