@@ -89,7 +89,7 @@ Tell the user the path it was written to.
 ## Step 4: Create the parent issue
 
 One issue on team `linear.team` that represents the whole feature (native parent/sub-issue
-hierarchy):
+hierarchy), created per `/korg:roadmap` § Create the work item, for its filer line and footer:
 
 - `title`: the PRD's feature name, max 60 chars
 - `description`: a one-paragraph summary, the PRD's path, and the key out-of-scope items as

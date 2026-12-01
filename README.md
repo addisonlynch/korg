@@ -92,7 +92,7 @@ agent:
 ```
 
 The planning skills talk to Linear the way the project's Linear rule in `.claude/rules/` says
-(including the italic filer line a non-interactive job opens a ticket with), and assume:
+(including the italic filer line an agent opens a ticket with), and assume:
 
 - states `Backlog`, `Needs Shaping`, `Todo`, `Needs Human`;
 - type labels `bug`, `chore`, `idea`, `spike`, and `agent-ready`, `auto-filed`;
@@ -105,6 +105,9 @@ The planning skills talk to Linear the way the project's Linear rule in `.claude
   to four open children makes one run build every child in blocked-by order, one gated commit each,
   and open a single PR, so the chain needs one merge instead of one per ticket;
 - `gh`, for groom-backlog's re-queue check.
+
+Every issue an agent creates goes through `/korg:roadmap`: korg's `linear-create-guard` hook
+blocks a Linear MCP create whose description does not end with roadmap's footer line.
 
 The review layer runs in CI as reusable workflows: see [docs/callers.md](docs/callers.md) for
 the caller each project adds, its inputs and secrets, and the required-check names. The

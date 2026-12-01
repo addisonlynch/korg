@@ -58,8 +58,8 @@ if genuinely optional.
 
 ### Labels on a filed follow-up
 
-File the issue on team `linear.team` through the project's Linear MCP server, labelled per the
-taxonomy at `planning.label_taxonomy`.
+File the issue on team `linear.team` per `/korg:roadmap` § Create the work item, for its filer
+line and footer, labelled per the taxonomy at `planning.label_taxonomy`.
 
 - **`auto-filed`**: always. The description also opens with the italic filer line, naming
   this bot and the PR the finding came from, as the project's Linear rule specifies for a
