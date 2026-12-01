@@ -229,7 +229,7 @@ jobs:
           esac
           settings=$(jq -cn --arg mcp "$LINEAR_MCP" '{enableAllProjectMcpServers: true, permissions: {
             allow: ["Read", "Glob", "Grep", "Bash(korg-config*)", "Bash(gh pr diff*)", "Bash(gh pr view*)",
-                    "Bash(pr-test-integrity-flag*)", "Bash(git log*)", "Bash(git show*)", "Bash(git diff*)", $mcp],
+                    "Bash(pr-test-integrity-flag*)", $mcp],
             deny: ["Write", "Edit", "Bash(git commit*)", "Bash(git push*)", "Bash(rm *)"]}}')
           for lens in fitness correctness altitude; do
             "$CLAUDE" -p --model "$MODEL" --max-turns 80 \
