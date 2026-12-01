@@ -16,7 +16,7 @@ on:
         type: string
         default: ''
       claude_executable:
-        description: Path to a Claude Code binary pre-installed on the self-hosted runner. Ignored on hosted runners, where the action installs its own.
+        description: Path to a Claude Code binary pre-installed on the self-hosted runner. Without it, and on hosted runners, the workflow installs a pinned one with npm.
         type: string
         default: ''
       human_reviewer:
@@ -185,6 +185,80 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
         run: .korg-harness/plugins/korg/bin/resolve-pr-model "$PR" review
+      # A self-hosted runner reuses its pre-installed binary; otherwise a pinned one installs into
+      # the job's temp dir. The orchestrator uses the same binary, so the action never installs
+      # its own into a $HOME that concurrent jobs share.
+      - name: Install Claude Code for the reviewers
+        id: cli
+        if: steps.scope.outputs.wf == 'false'
+        env:
+          CLAUDE_EXECUTABLE: ${{ inputs.runner_target != '' && inputs.runner_target != 'github' && inputs.claude_executable || '' }}
+        run: |
+          if [ -n "$CLAUDE_EXECUTABLE" ]; then
+            echo "bin=$CLAUDE_EXECUTABLE" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          npm install --no-save --prefix "$RUNNER_TEMP/claude-cli" @anthropic-ai/claude-code@2.1.333
+          echo "bin=$RUNNER_TEMP/claude-cli/node_modules/.bin/claude" >> "$GITHUB_OUTPUT"
+      # The reviewers run here as their own sessions, not as the orchestrator's subagents, so a
+      # review cannot be posted without them: a session that ends without a result fails this
+      # step, and the orchestrator never starts. The 5-minute cache TTL: a reviewer session is
+      # short and is never resumed.
+      - name: Run the reviewers
+        if: steps.scope.outputs.wf == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          FORCE_PROMPT_CACHING_5M: '1'
+          CLAUDE: ${{ steps.cli.outputs.bin }}
+          MODEL: ${{ steps.model.outputs.model }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LINEAR_MCP: mcp__${{ inputs.linear_mcp_server }}
+        run: |
+          korg="$GITHUB_WORKSPACE/.korg-harness/plugins/korg"
+          ref="$korg/skills/pr-review/reference"
+          out="$RUNNER_TEMP/review"
+          mkdir -p "$out/findings"
+          checklist=$(korg-config review.checklist)
+          [ -n "$checklist" ] || { echo "::error::review.checklist is not set in .korg.yml"; exit 1; }
+          case "$checklist" in
+            "~"*) checklist="$HOME${checklist#"~"}" ;;
+            /*) ;;
+            *) checklist="$GITHUB_WORKSPACE/$checklist" ;;
+          esac
+          settings=$(jq -cn --arg mcp "$LINEAR_MCP" '{enableAllProjectMcpServers: true, permissions: {
+            allow: ["Read", "Glob", "Grep", "Bash(korg-config*)", "Bash(gh pr diff*)", "Bash(gh pr view*)",
+                    "Bash(pr-test-integrity-flag*)", $mcp],
+            deny: ["Write", "Edit", "Bash(git commit*)", "Bash(git push*)", "Bash(rm *)"]}}')
+          for lens in fitness correctness altitude; do
+            "$CLAUDE" -p --model "$MODEL" --max-turns 80 \
+              --plugin-dir "$korg" --setting-sources project,local --settings "$settings" \
+              --output-format stream-json --verbose --no-session-persistence \
+              "REPO: $GITHUB_REPOSITORY
+          PR_NUMBER: $PR
+          HEAD_SHA: $HEAD_SHA
+
+          You are the $lens reviewer of $ref/fan-out.md. Read it, and review this PR as its In CI
+          section and your roster entry say. Its reference/ paths are under $ref, and the
+          project's review.checklist is $checklist. Never fetch the PR's description, comments
+          or review threads." \
+              < /dev/null > "$out/$lens.jsonl" 2> "$out/$lens.stderr" &
+          done
+          wait
+          failed=0
+          for lens in fitness correctness altitude; do
+            echo "::group::$lens reviewer"
+            cat "$out/$lens.stderr"
+            jq -c 'select(.type == "result") | {subtype, is_error, num_turns, total_cost_usd}' "$out/$lens.jsonl" || true
+            jq -s . "$out/$lens.jsonl" > "$out/execution-$lens.json" || true
+            jq -r 'select(.type == "result" and .subtype == "success" and .is_error == false) | .result // "" | select(test("\\S"))' \
+              "$out/$lens.jsonl" > "$out/findings/$lens.md" || true
+            cat "$out/findings/$lens.md"
+            echo "::endgroup::"
+            [ -s "$out/findings/$lens.md" ] || { echo "::error::the $lens reviewer returned nothing"; failed=1; }
+          done
+          exit "$failed"
       - uses: anthropics/claude-code-action@6070f08d2b4766348e0acded463606a7b176417b # v1.0.279
         id: review
         if: steps.scope.outputs.wf == 'false'
@@ -201,9 +275,8 @@ jobs:
           CHECK_RUN_ID: ${{ steps.check.outputs.check_run_id }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # Self-hosted runners that share one $HOME collide on ~/.claude/downloads/ when the
-          # action installs concurrently ("Text file busy"), so they reuse a pre-installed binary.
-          path_to_claude_code_executable: ${{ inputs.runner_target != '' && inputs.runner_target != 'github' && inputs.claude_executable || '' }}
+          # The reviewers' binary, so the orchestrator runs the same version.
+          path_to_claude_code_executable: ${{ steps.cli.outputs.bin }}
           # The autonomous loop is bot-triggered (the implement bot labels, the fix agent
           # pushes); without this the action refuses.
           allowed_bots: "*"
@@ -216,19 +289,22 @@ jobs:
             --model ${{ steps.model.outputs.model }} --max-turns 80
             --plugin-dir ${{ github.workspace }}/.korg-harness/plugins/korg
             --setting-sources project,local
-            --settings '{"enableAllProjectMcpServers":true,"permissions":{"allow":["Task","Skill","Bash(korg-config*)","Bash(gh api *)","Bash(gh pr diff*)","Bash(gh pr view*)","Bash(gh pr checks*)","Bash(pr-ci-status*)","Bash(gh pr comment*)","Bash(gh pr review*)","Bash(gh pr edit*)","Bash(pr-test-integrity-flag*)","Bash(publish-review-check close*)","Read","Glob","Grep","mcp__${{ inputs.linear_mcp_server }}"],"deny":["Write","Edit","Bash(git commit*)","Bash(git push*)","Bash(rm *)"]}}'
+            --settings '{"enableAllProjectMcpServers":true,"permissions":{"allow":["Skill","Bash(korg-config*)","Bash(gh api *)","Bash(gh pr diff*)","Bash(gh pr view*)","Bash(gh pr checks*)","Bash(pr-ci-status*)","Bash(gh pr comment*)","Bash(gh pr review*)","Bash(gh pr edit*)","Bash(publish-review-check close*)","Read","Glob","Grep","mcp__${{ inputs.linear_mcp_server }}"],"deny":["Write","Edit","Bash(git commit*)","Bash(git push*)","Bash(rm *)"]}}'
           show_full_output: true
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
+            REVIEWER FINDINGS: ${{ runner.temp }}/review/findings
 
             Review this PR by invoking the /korg:pr-review skill and following its instructions.
-      - name: Upload execution log
+      - name: Upload execution logs
         if: "!cancelled() && steps.scope.outputs.wf == 'false'"
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: execution-log-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ steps.review.outputs.execution_file }}
+          path: |
+            ${{ steps.review.outputs.execution_file }}
+            ${{ runner.temp }}/review/execution-*.json
           retention-days: 30
       # Fails closed, keeping needs-review so the PR routes to a human; see the script header.
       - name: Verify a review was submitted this run
@@ -254,7 +330,9 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           MODEL: ${{ steps.model.outputs.model }}
           EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
-        run: .korg-harness/plugins/korg/bin/post-cost-comment "$PR" reviewer "$MODEL" "$EXECUTION_FILE"
+        run: |
+          .korg-harness/plugins/korg/bin/post-cost-comment "$PR" reviewer "$MODEL" "$EXECUTION_FILE" \
+            "$RUNNER_TEMP"/review/execution-*.json
       # The reviewer clears the label itself too. Gated on verify, not review.outcome: a silent
       # no-op review reports success but leaves verify red, so needs-review stays.
       - name: Remove needs-review label

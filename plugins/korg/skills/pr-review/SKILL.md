@@ -132,7 +132,9 @@ the human reads it.
    review: it anchors every inline comment, and `reference/posting.md` step 7 re-checks it before
    labeling. Shell variables vanish between tool calls, so carry the literal value forward
    rather than relying on `$HEAD_SHA` being set later.
-2. Read `reference/fan-out.md`. Fetch the ticket and spawn the reviewers as it specifies:
+2. Read `reference/fan-out.md`. When your prompt gives `REVIEWER FINDINGS`, the workflow already
+   ran the reviewers: follow its **In CI** section and spawn nothing. Otherwise fetch the ticket
+   and spawn the reviewers as it specifies:
    **three** parallel foreground `Task` calls, or **two** when there is no ticket context (the
    fitness reviewer is skipped; the completion contract then covers those two).
 3. Collect the returned findings and process them per the **After collection** section of

@@ -114,6 +114,22 @@ already states:
   still subtraction-only per its rubric: propose cuts exclusively, and stay silent on an
   already-minimal diff.
 
+## In CI: the workflow runs the reviewers
+
+`pr-review.yml` runs each roster entry as its own read-only session before the orchestrator
+starts, and fails the job when one returns nothing, so no review is posted without them.
+
+- **A reviewer session** (your prompt names one roster entry): nothing is passed to you beyond
+  that prompt. Fetch the ticket yourself per § Fetching the ticket steps 1-3, read the diff with
+  `gh pr diff`, and do your entry's review, under the diff-scoped constraint where it applies.
+  Leave the PR description, PR comments and review threads unfetched: they are the author's
+  narrative. Your final message is your findings, each in the record shape above, plus any
+  notes. With no linked ticket, or a failed fetch, the fitness reviewer's whole final message
+  is "no ticket context; fitness check skipped", and the other two review without ticket text.
+- **The orchestrator** (your prompt gives `REVIEWER FINDINGS`, a directory): fetch the ticket
+  as above and spawn nothing. Read `fitness.md`, `correctness.md` and `altitude.md` in that
+  directory as the three reviewers' returns, and continue at § After collection.
+
 ## After collection
 
 Record each subagent's **raw** finding count (the length of the list it returned, before dedup).
