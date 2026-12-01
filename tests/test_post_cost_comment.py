@@ -1,0 +1,66 @@
+"""post-cost-comment: the implementer's cost lands in its implementation notes comment."""
+
+import json
+from pathlib import Path
+
+from helpers import gh_calls, run, stub_dir
+
+RESULT_LOG = [{"type": "result", "total_cost_usd": 1.234, "num_turns": 7, "duration_ms": 65000,
+               "usage": {"input_tokens": 10, "output_tokens": 20}}]
+
+# The edit's argv also goes to its own file: the body's `---` would split the gh_argv record.
+GH_STUB = """#!/usr/bin/env bash
+printf '%s\\n' "$@" >> "$STUB_DIR/gh_argv"; echo "---" >> "$STUB_DIR/gh_argv"
+jqf=""; prev=""
+for a in "$@"; do [ "$prev" = "--jq" ] && jqf="$a"; prev="$a"; done
+case "$*" in
+  *PATCH*)      printf '%s' "$*" > "$STUB_DIR/patch"; exit "${STUB_GH_PATCH_EXIT:-0}" ;;
+  *--paginate*) printf '%s' "$STUB_GH_COMMENTS" | jq -r "$jqf" ;;
+esac
+"""
+CURL_STUB = '#!/usr/bin/env bash\necho "$*" > "$STUB_DIR/curl_args"\n'
+
+NOTES = {"id": 42, "user": {"type": "Bot"}, "body": "**Implementation notes - ABC-1**\n- a decision"}
+OLDER_NOTES = {"id": 41, "user": {"type": "Bot"}, "body": "**Implementation notes - ABC-0**\n- stale"}
+HUMAN_NOTES = {"id": 7, "user": {"type": "User"}, "body": "**Implementation notes** by hand"}
+
+
+def _run(tmp_path: Path, phase: str, comments: list[dict], patch_exit: int = 0):
+    stubs = stub_dir(tmp_path, {"gh": GH_STUB, "curl": CURL_STUB})
+    log = tmp_path / "log.json"
+    log.write_text(json.dumps(RESULT_LOG))
+    env = {"GH_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "STUB_GH_COMMENTS": json.dumps(comments),
+           "STUB_GH_PATCH_EXIT": str(patch_exit)}
+    result = run("post-cost-comment", ["5", phase, "opus", str(log)], stubs, env)
+    patch = stubs / "patch"
+    return result, gh_calls(stubs), (stubs / "curl_args").exists(), patch.read_text() if patch.exists() else ""
+
+
+def test_implementer_cost_is_appended_to_the_notes(tmp_path: Path) -> None:
+    result, _, posted, patch = _run(tmp_path, "implementer", [OLDER_NOTES, HUMAN_NOTES, NOTES])
+    assert result.returncode == 0
+    assert "issues/comments/42" in patch and "stale" not in patch
+    assert "- a decision" in patch and "Agent run cost — implementer" in patch and "$1.23" in patch
+    assert not posted
+
+
+def test_no_bot_notes_comment_warns_and_posts(tmp_path: Path) -> None:
+    result, _, posted, patch = _run(tmp_path, "implementer", [HUMAN_NOTES])
+    assert result.returncode == 0
+    assert "::warning::" in result.stdout
+    assert patch == ""
+    assert posted
+
+
+def test_a_failed_edit_warns_and_posts(tmp_path: Path) -> None:
+    result, _, posted, _ = _run(tmp_path, "implementer", [NOTES], patch_exit=1)
+    assert result.returncode == 0
+    assert "::warning::" in result.stdout
+    assert posted
+
+
+def test_other_phases_post_their_own_comment(tmp_path: Path) -> None:
+    result, calls, posted, _ = _run(tmp_path, "reviewer", [NOTES])
+    assert result.returncode == 0
+    assert calls == []
+    assert posted
