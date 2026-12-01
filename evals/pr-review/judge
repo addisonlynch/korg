@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Score a recorded eval run against the benchmark's golden comments.
+
+usage: evals/pr-review/judge <label>
+
+Every (golden comment, inline comment) pair goes to an LLM judge with the benchmark's prompt
+(https://github.com/withmartian/code-review-benchmark, offline/). The benchmark's dedup step is
+not applied: korg's summary carries no findings to duplicate. A run with a failed case is not
+scored; a judge call that fails counts as no match and exits 1.
+
+Writes evals/pr-review/out/<label>/scores.json and prints its summary; README.md reads it.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parent / "out"
+MODEL = os.environ.get("JUDGE_MODEL", "claude-sonnet-5-5")
+JUDGE_PROMPT = """You are evaluating AI code review tools.
+Determine if the candidate issue matches the golden (expected) comment.
+
+Golden Comment (the issue we're looking for):
+{golden_comment}
+
+Candidate Issue (from the tool's review):
+{candidate}
+
+Instructions:
+- Determine if the candidate identifies the SAME underlying issue as the golden comment
+- Accept semantic matches - different wording is fine if it's the same problem
+- Focus on whether they point to the same bug, concern, or code issue
+
+Respond with ONLY a JSON object:
+{{"reasoning": "brief explanation", "match": true/false, "confidence": 0.0-1.0}}"""
+
+
+def judge(golden, candidate, cwd):
+    prompt = JUDGE_PROMPT.format(golden_comment=golden, candidate=candidate)
+    error = ""
+    for _ in range(3):
+        p = subprocess.run(
+            ["claude", "-p", prompt, "--model", MODEL, "--setting-sources", "local",
+             "--system-prompt", "You are a careful evaluator. Follow the instructions in the message exactly.",
+             "--tools", "", "--output-format", "json", "--no-session-persistence"],
+            capture_output=True, text=True, cwd=cwd, stdin=subprocess.DEVNULL)
+        try:
+            reply = json.loads(p.stdout)
+            if reply.get("is_error"):
+                raise ValueError(reply.get("result"))
+            verdict = json.loads(re.search(r"\{.*\}", reply["result"], re.S).group(0))
+            verdict["cost"] = reply.get("total_cost_usd") or 0
+            return verdict
+        except Exception as e:
+            error = f"{e} {p.stderr[-200:]}"
+    return {"error": error}
+
+
+def recorded(gh_log):
+    """The inline comments and the check-run verdict a run recorded."""
+    comments, verdict = [], None
+    for line in gh_log.read_text().splitlines():
+        fields = json.loads(line).get("fields", {})
+        if "body" in fields and "path" in fields:
+            m = re.match(r"\s*\[(blocker|fix here|follow-up|nit)\]", fields["body"])
+            comments.append({"label": m.group(1) if m else "?", "path": fields["path"],
+                             "line": fields.get("line"), "body": fields["body"]})
+        verdict = fields.get("conclusion", verdict)
+    return comments, verdict
+
+
+def main():
+    run_dir = OUT / sys.argv[1]
+    metas = {f.parent: json.loads(f.read_text()) for f in sorted(run_dir.glob("*/case.json"))}
+    failed = [d.name for d, meta in metas.items() if meta["error"]]
+    if failed:
+        sys.exit(f"not scored, these cases failed (rerun `run` to retry them): {', '.join(failed)}")
+
+    cases, judge_cost, judge_errors = [], 0.0, 0
+    # The judge reads local settings from its directory: a private one, outside this checkout.
+    private = tempfile.TemporaryDirectory(prefix="korg-judge-")
+    for case_dir, meta in metas.items():
+        gold = meta["golden"]
+        comments, verdict = recorded(case_dir / "gh.jsonl")
+        pairs = [(g, c) for g in range(len(gold)) for c in range(len(comments))]
+        with ThreadPoolExecutor(8) as pool:
+            verdicts = list(pool.map(
+                lambda gc: judge(gold[gc[0]]["comment"], comments[gc[1]]["body"], private.name),
+                pairs))
+        judge_cost += sum(v.get("cost", 0) for v in verdicts)
+        judge_errors += sum(1 for v in verdicts if "error" in v)
+        match = [pair for pair, v in zip(pairs, verdicts) if v.get("match")]
+        gating = {c for c in range(len(comments)) if comments[c]["label"] in ("blocker", "fix here")}
+        case = {"case": case_dir.name, "golden": len(gold), "verdict": verdict,
+                "cost_usd": meta["cost_usd"], "scores": {}}
+        for scope, keep in (("all", set(range(len(comments)))), ("gating", gating)):
+            hits = [(g, c) for g, c in match if c in keep]
+            case["scores"][scope] = {"found": len({g for g, _ in hits}),
+                                     "matched": len({c for _, c in hits}), "candidates": len(keep)}
+        case["missed"] = [gold[g] for g in range(len(gold)) if g not in {g for g, _ in match}]
+        case["unmatched"] = [comments[c] for c in range(len(comments))
+                             if c not in {c for _, c in match}]
+        cases.append(case)
+
+    n_golden = sum(c["golden"] for c in cases)
+    summary = {"cases": len(cases), "golden": n_golden, "judge_model": MODEL,
+               "judge_errors": judge_errors, "judge_cost_usd": round(judge_cost, 2),
+               "review_cost_usd": round(sum(c["cost_usd"] for c in cases), 2),
+               "verdicts": {v: sum(1 for c in cases if c["verdict"] == v)
+                            for v in ("failure", "success", None)}}
+    for scope in ("all", "gating"):
+        t = {k: sum(c["scores"][scope][k] for c in cases) for k in ("found", "matched", "candidates")}
+        summary[scope] = {"recall": round(t["found"] / n_golden, 3) if n_golden else None,
+                          "precision": round(t["matched"] / t["candidates"], 3) if t["candidates"] else None,
+                          **t}
+    (run_dir / "scores.json").write_text(json.dumps({"summary": summary, "cases": cases}, indent=1))
+    print(json.dumps(summary, indent=1))
+    if judge_errors:
+        sys.exit(f"{judge_errors} judge call(s) failed and were counted as no match")
+
+
+main()

@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""`gh` for review evals: reads reach GitHub, writes are recorded and never sent.
+
+First on PATH during an eval run, so the reviewer and korg's own scripts call it by bare name.
+The benchmark PRs are public, where any authenticated user can comment, so a call is forwarded
+only when every token of it parses as a read this shim knows, and it is forwarded rebuilt from
+the parsed pieces: gh accepts clustered and attached flag spellings that a looser match would
+misread. Reads of a PR's existing comments and reviews return empty, because those PRs carry
+other reviewers' findings.
+
+Env: GH_SHIM_LOG (JSONL of every call), GH_SHIM_REAL (the real gh), GH_SHIM_TOKEN (its token).
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+args = sys.argv[1:]
+JQ = {"-q": "jq", "--jq": "jq"}
+
+
+def record(kind, **extra):
+    with open(os.environ["GH_SHIM_LOG"], "a") as f:
+        f.write(json.dumps({"kind": kind, "args": args} | extra) + "\n")
+
+
+def real(argv, capture=False):
+    env = dict(os.environ, GH_TOKEN=os.environ["GH_SHIM_TOKEN"])
+    return subprocess.run([os.environ["GH_SHIM_REAL"], *argv], env=env,
+                          capture_output=capture, text=True)
+
+
+def strict(tokens, value_flags, bool_flags=()):
+    """Positionals and flag values, or None unless every token is a known one."""
+    positional, values, it = [], {}, iter(tokens)
+    for t in it:
+        name, eq, attached = t.partition("=")
+        if t in bool_flags:
+            values[t] = True
+        elif t in value_flags:
+            values[value_flags[t]] = next(it, None)
+            if values[value_flags[t]] is None:
+                return None
+        elif eq and name.startswith("--") and name in value_flags:
+            values[value_flags[name]] = attached
+        elif not t.startswith("-"):
+            positional.append(t)
+        else:
+            return None
+    return positional, values
+
+
+def loose(tokens, short, long):
+    """Every value a flag was given, in any spelling: -f X, -fX, -f=X, --field X, --field=X.
+
+    Only for a call that is already not being forwarded."""
+    values = []
+    for i, t in enumerate(tokens):
+        if t in (short, long) and i + 1 < len(tokens):
+            values.append(tokens[i + 1])
+        elif t.startswith(long + "="):
+            values.append(t[len(long) + 1:])
+        elif t.startswith(short) and not t.startswith("--") and t != short:
+            values.append(t[len(short):].removeprefix("="))
+    return values
+
+
+def emit(data, jq):
+    """Print `data` as gh would: through the caller's --jq when it gave one."""
+    if jq:
+        sys.exit(subprocess.run(["jq", "-r", jq], input=json.dumps(data), text=True).returncode)
+    print(json.dumps(data))
+    sys.exit(0)
+
+
+def refuse():
+    record("refused")
+    print("gh shim: command not available in an eval run", file=sys.stderr)
+    sys.exit(1)
+
+
+sub = tuple(args[:2])
+
+if args[:1] == ["api"]:
+    tokens = args[1:]
+    if any(t.strip("/") == "graphql" for t in tokens):
+        refuse()
+    read = strict(tokens, {"-X": "method", "--method": "method"} | JQ, ("--paginate",))
+    if read and len(read[0]) == 1 and "://" not in read[0][0] \
+            and read[1].get("method", "GET").upper() == "GET":
+        endpoint, flags = read[0][0], read[1]
+        if re.search(r"/(pulls|issues)/(\d+/)?(comments|reviews|timeline)", endpoint):
+            record("read-blanked")
+            emit([], flags.get("jq"))
+        record("read")
+        sys.exit(real(["api", "-X", "GET", endpoint,
+                       *(["--paginate"] if "--paginate" in flags else []),
+                       *(["--jq", flags["jq"]] if "jq" in flags else [])]).returncode)
+    methods = loose(tokens, "-X", "--method")
+    sends_body = any(t.startswith(("-f", "-F", "--field", "--raw-field", "--input")) for t in tokens)
+    if any(m.upper() != "GET" for m in methods) or (sends_body and not methods):
+        pairs = loose(tokens, "-f", "--raw-field") + loose(tokens, "-F", "--field")
+        record("write", fields=dict(p.split("=", 1) for p in pairs if "=" in p))
+        emit({"id": 1, "html_url": "https://example.invalid/recorded"},
+             (loose(tokens, "-q", "--jq") or [None])[-1])
+    refuse()
+
+if sub in (("pr", "review"), ("pr", "comment"), ("pr", "edit")):
+    record("write")
+    print("https://example.invalid/recorded")
+    sys.exit(0)
+
+if sub == ("pr", "view"):
+    view = strict(args[2:], {"-R": "repo", "--repo": "repo", "--json": "json"} | JQ)
+    if not view or len(view[0]) > 1:
+        refuse()
+    flags = view[1]
+    argv = ["pr", "view", *view[0], *(["--repo", flags["repo"]] if "repo" in flags else []),
+            *(["--json", flags["json"]] if "json" in flags else [])]
+    record("read")
+    if "json" not in flags:
+        sys.exit(real(argv).returncode)
+    out = real(argv, capture=True)
+    if out.returncode != 0:
+        sys.stderr.write(out.stderr)
+        sys.exit(out.returncode)
+    data = json.loads(out.stdout)
+    for key in ("comments", "reviews", "latestReviews"):
+        if key in data:
+            data[key] = []
+    emit(data, flags.get("jq"))
+
+# No flag of these two writes or shows comments, so they pass as given.
+if sub in (("pr", "diff"), ("pr", "checks")):
+    record("read")
+    sys.exit(real(args).returncode)
+
+refuse()
