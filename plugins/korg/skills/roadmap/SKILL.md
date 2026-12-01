@@ -123,11 +123,15 @@ default to offer. On a `Needs Human` ticket the next line says what it needs fro
 
 ## Create the work item (both paths)
 
+Every Linear issue an agent creates goes through this section. korg's `linear-create-guard` hook
+blocks a create whose description does not end with the footer below.
+
 Create the issue on team `linear.team`:
 
 - `title`: concise, max 60 chars
-- `description`: markdown. When the caller is a non-interactive job rather than a person, open
-  with the italic filer line the project's Linear rule specifies.
+- `description`: markdown, opening with one italic filer line: from a non-interactive job, the line the project's Linear rule specifies; from an interactive
+  session, `*Filed by Claude in an interactive session.*` Its last line, after any
+  collapsible section, is exactly `*Filed through /korg:roadmap.*`
 - `labels` (by name), per the taxonomy at `planning.label_taxonomy`: the area and type labels
   that clearly apply, a `model:*` label (below) when the item is a code change, and on the
   `--auto` path `agent-ready`. A multi-ticket initiative becomes a parent issue with sub-issues
