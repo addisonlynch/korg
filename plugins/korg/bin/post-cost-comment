@@ -9,6 +9,9 @@
 #                       $RUNNER_TEMP/claude-execution-output.json when omitted.
 # Env:     GH_TOKEN, GITHUB_REPOSITORY   — required
 #
+# PHASE implementer appends the block to the bot's latest `**Implementation notes` comment
+# instead of posting its own; with no such comment, or a failed edit, it warns and posts.
+#
 # Callers invoke this with `continue-on-error: true`; it additionally never exits non-zero on a
 # missing/odd log so it can't turn a green run red. total_cost_usd is an API-equivalent estimate
 # (the subscription does not bill per token), so it is labelled as such, not shown as real spend.
@@ -54,6 +57,18 @@ body="🤖 **Agent run cost — ${PHASE}**
 - Cache: ${cache_create:-?} created / ${cache_read:-?} read
 - Turns: ${turns:-?}${dur:+ · Duration: $dur}
 - Cost-equivalent: ${cost_str}"
+
+if [ "$PHASE" = implementer ]; then
+  c=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \
+    --jq '.[] | select(.user.type == "Bot" and (.body | startswith("**Implementation notes"))) | {id, body} | @json' \
+    | tail -n1)
+  id=$(jq -r '.id // empty' <<<"${c:-null}")
+  if [ -n "$id" ] && gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" \
+      -f body="$(jq -r .body <<<"$c")"$'\n\n---\n\n'"${body}" >/dev/null; then
+    echo "appended cost to implementation notes comment ${id} on PR #$PR"; exit 0
+  fi
+  echo "::warning::could not append cost to the implementation notes on PR #$PR; posting it as its own comment"
+fi
 
 curl -sf -X POST \
   -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
