@@ -185,16 +185,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
         run: .korg-harness/plugins/korg/bin/resolve-pr-model "$PR" review
-      # The reviewers run here as their own sessions, not as the orchestrator's subagents, so a
-      # review cannot be posted without them: the gate fails the job when a reviewer's findings
-      # are missing, and the orchestrator never starts.
-      - name: Pick the reviewers
-        id: lenses
-        if: steps.scope.outputs.wf == 'false'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR: ${{ github.event.pull_request.number }}
-        run: .korg-harness/plugins/korg/bin/review-lenses "$PR"
       # Self-hosted runners that share one $HOME collide on ~/.claude/downloads/ when Claude
       # installs concurrently ("Text file busy"), so they reuse a pre-installed binary; otherwise
       # it installs into the job's temp dir. The orchestrator uses the same binary.
@@ -210,8 +200,10 @@ jobs:
           fi
           npm install --no-save --prefix "$RUNNER_TEMP/claude-cli" @anthropic-ai/claude-code@2.1.333
           echo "bin=$RUNNER_TEMP/claude-cli/node_modules/.bin/claude" >> "$GITHUB_OUTPUT"
-      # A session that fails leaves an empty findings file, which the gate catches. The 5-minute
-      # cache TTL: a reviewer session is short and is never resumed.
+      # The reviewers run here as their own sessions, not as the orchestrator's subagents, so a
+      # review cannot be posted without them: a session that ends without a result fails this
+      # step, and the orchestrator never starts. The 5-minute cache TTL: a reviewer session is
+      # short and is never resumed.
       - name: Run the reviewers
         if: steps.scope.outputs.wf == 'false'
         env:
@@ -220,13 +212,12 @@ jobs:
           FORCE_PROMPT_CACHING_5M: '1'
           CLAUDE: ${{ steps.cli.outputs.bin }}
           MODEL: ${{ steps.model.outputs.model }}
-          LENSES: ${{ steps.lenses.outputs.lenses }}
-          TICKET: ${{ steps.lenses.outputs.ticket }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           LINEAR_MCP: mcp__${{ inputs.linear_mcp_server }}
         run: |
           korg="$GITHUB_WORKSPACE/.korg-harness/plugins/korg"
+          ref="$korg/skills/pr-review/reference"
           out="$RUNNER_TEMP/review"
           mkdir -p "$out/findings"
           checklist=$(korg-config review.checklist)
@@ -235,42 +226,37 @@ jobs:
             allow: ["Read", "Glob", "Grep", "Bash(korg-config*)", "Bash(gh pr diff*)", "Bash(gh pr view*)",
                     "Bash(pr-test-integrity-flag*)", "Bash(git log*)", "Bash(git show*)", "Bash(git diff*)", $mcp],
             deny: ["Write", "Edit", "Bash(git commit*)", "Bash(git push*)", "Bash(rm *)"]}}')
-          prompt="REPO: $GITHUB_REPOSITORY
+          for lens in fitness correctness altitude; do
+            "$CLAUDE" -p --model "$MODEL" --max-turns 80 \
+              --plugin-dir "$korg" --setting-sources project,local --settings "$settings" \
+              --output-format stream-json --verbose --no-session-persistence \
+              "REPO: $GITHUB_REPOSITORY
           PR_NUMBER: $PR
           HEAD_SHA: $HEAD_SHA
-          TICKET: ${TICKET:-none}
-          REFERENCE: $korg/skills/pr-review/reference
-          CHECKLIST: $checklist
 
-          Review this PR as your agent definition says."
-          for lens in $LENSES; do
-            "$CLAUDE" -p --agent "korg:$lens-reviewer" --model "$MODEL" --max-turns 80 \
-              --plugin-dir "$korg" --setting-sources project,local --settings "$settings" \
-              --json-schema "$(cat "$korg/skills/pr-review/reference/findings.schema.json")" \
-              --output-format stream-json --verbose --no-session-persistence \
-              "$prompt" < /dev/null > "$out/$lens.jsonl" 2> "$out/$lens.stderr" &
+          You are the $lens reviewer of $ref/fan-out.md. Read it, and review this PR as its In CI
+          section and your roster entry say. Its reference/ paths are under $ref, and the
+          project's review.checklist is $checklist. Never fetch the PR's description, comments
+          or review threads." \
+              < /dev/null > "$out/$lens.jsonl" 2> "$out/$lens.stderr" &
           done
           wait
-          for lens in $LENSES; do
+          failed=0
+          for lens in fitness correctness altitude; do
             echo "::group::$lens reviewer"
             cat "$out/$lens.stderr"
             jq -c 'select(.type == "result") | {subtype, is_error, num_turns, total_cost_usd}' "$out/$lens.jsonl" || true
             jq -s . "$out/$lens.jsonl" > "$out/execution-$lens.json" || true
-            jq -c 'select(.type == "result") | .structured_output // empty' "$out/$lens.jsonl" \
-              > "$out/findings/$lens.json" || true
-            cat "$out/findings/$lens.json"
+            jq -r 'select(.type == "result" and .subtype == "success" and .is_error == false) | .result // empty' \
+              "$out/$lens.jsonl" > "$out/findings/$lens.md" || true
+            cat "$out/findings/$lens.md"
             echo "::endgroup::"
+            [ -s "$out/findings/$lens.md" ] || { echo "::error::the $lens reviewer returned nothing"; failed=1; }
           done
-      - name: Gate on every reviewer's findings
-        id: gate
-        if: steps.scope.outputs.wf == 'false'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR: ${{ github.event.pull_request.number }}
-        run: .korg-harness/plugins/korg/bin/review-lenses "$PR" "$RUNNER_TEMP/review/findings"
+          exit "$failed"
       - uses: anthropics/claude-code-action@6070f08d2b4766348e0acded463606a7b176417b # v1.0.279
         id: review
-        if: steps.gate.outcome == 'success'
+        if: steps.scope.outputs.wf == 'false'
         env:
           # LINEAR_API_KEY arrives from the mint step via $GITHUB_ENV; it expands the Bearer
           # header of the Linear MCP server in .mcp.json.

@@ -1,10 +1,10 @@
 # Correctness & conventions reviewer checklist
 
-The **correctness & conventions reviewer** (`agents/correctness-reviewer.md`)
+The **correctness & conventions reviewer** (subagent #2, spawned per `reference/fan-out.md`)
 walks every changed file applying the rules below and the project's stack-specific checklist
 at `review.checklist` (its language, framework, database, pipeline and frontend rules) where
 relevant; for other files, it uses judgment. Stay **diff-scoped** per the diff-scoped
-constraint in its agent definition, and return `[fix here]` / `[follow-up]` / `[nit]`
+constraint in `reference/fan-out.md`, and return `[fix here]` / `[follow-up]` / `[nit]`
 findings to the orchestrator (label definitions are in `reference/posting.md`).
 
 Contents:
