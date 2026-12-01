@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Run korg's PR review on benchmark PRs and record what it would have posted.
+
+usage: evals/pr-review/run <label> [--jobs N] [--model M] [owner/repo#N ...]
+
+With no cases, runs every PR of the benchmark's golden set. A case that finished without error
+is skipped, so a rerun resumes and retries the failures; any failure exits 1. Output goes to
+evals/pr-review/out/<label>/<owner>-<repo>-<N>/; score it with `judge <label>`. README.md says
+what a case executes.
+"""
+import argparse
+import json
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+KORG = HERE.parents[1]
+OUT = HERE / "out"
+BENCHMARK_SHA = "23a35d0d64f7de5a68e5679da08414e0edacea9b"
+GOLDEN_FILES = ["cal_dot_com", "discourse", "grafana", "keycloak", "sentry"]
+KORG_YML = """linear:
+  team: EVAL
+  workspace: eval
+planning:
+  label_taxonomy: .korg/label-taxonomy.md
+review:
+  checklist: .korg/review-checklist.md
+"""
+
+
+def golden():
+    """Each benchmark PR's golden comments, keyed by (owner/repo, number)."""
+    cache = OUT / "golden" / BENCHMARK_SHA
+    cache.mkdir(parents=True, exist_ok=True)
+    comments = {}
+    for name in GOLDEN_FILES:
+        f = cache / f"{name}.json"
+        if not f.exists():
+            url = ("https://raw.githubusercontent.com/withmartian/code-review-benchmark/"
+                   f"{BENCHMARK_SHA}/offline/golden_comments/{name}.json")
+            f.write_bytes(urllib.request.urlopen(url).read())
+        for entry in json.loads(f.read_text()):
+            m = re.search(r"github\.com/([^/]+/[^/]+)/pull/(\d+)", entry["url"])
+            comments[m.groups()] = entry["comments"]
+    return comments
+
+
+def git(work, *argv):
+    return subprocess.run(["git", "-C", str(work), *argv], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def checkout(repo, pr, work):
+    work.mkdir()
+    git(work, "init", "-q")
+    git(work, "remote", "add", "origin", f"https://github.com/{repo}")
+    git(work, "fetch", "-q", "--depth", "1", "origin", f"pull/{pr}/head")
+    git(work, "checkout", "-q", "FETCH_HEAD")
+    # Everything below writes or deletes inside the checkout, through these names.
+    for name in (".claude", ".korg", ".korg.yml", ".korg-harness"):
+        if (work / name).is_symlink():
+            raise RuntimeError(f"the PR head ships {name} as a symlink")
+    # The benchmark repo's own agent config must neither run nor steer the reviewer.
+    for name in (".claude/settings.json", ".claude/settings.local.json", ".mcp.json"):
+        (work / name).unlink(missing_ok=True)
+    (work / ".korg").mkdir(exist_ok=True)
+    (work / ".korg.yml").write_text(KORG_YML)
+    (work / ".korg" / "review-checklist.md").write_text(
+        "# Review checklist\n\nNo project-specific rules beyond the general correctness checklist.\n")
+    (work / ".korg" / "label-taxonomy.md").write_text("# Labels\n\nNone defined.\n")
+    # Only the plugin: the rest of this checkout holds the golden comments and past scores.
+    (work / ".korg-harness").mkdir()
+    (work / ".korg-harness" / "plugins").symlink_to(KORG / "plugins")
+    with open(work / ".git" / "info" / "exclude", "a") as f:
+        f.write(".korg.yml\n.korg/\n.korg-harness/\n")
+    return git(work, "rev-parse", "HEAD")
+
+
+def expand(text, values):
+    """Substitute the workflow's `${{ }}` expressions; an unknown one is an error."""
+    def sub(m):
+        if m.group(1) not in values:
+            raise KeyError(f"pr-review.yml uses ${{{{ {m.group(1)} }}}}, which this runner does not set")
+        return values[m.group(1)]
+    return re.sub(r"\$\{\{\s*(.+?)\s*\}\}", sub, str(text))
+
+
+def step_env(step, values):
+    """The step's own `env:` block. Claude's token is left out: sessions use the local login."""
+    return {k: expand(v, values) for k, v in step.get("env", {}).items()
+            if "CLAUDE_CODE_OAUTH_TOKEN" not in str(v)}
+
+
+def values_for(run, repo="", pr="", head_sha="", work="", tmp=""):
+    return {
+        "secrets.GITHUB_TOKEN": "unused", "steps.cli.outputs.bin": run["claude"],
+        "steps.model.outputs.model": run["model"], "inputs.linear_mcp_server": "linear",
+        # Set, as in CI, so the reviewer publishes its verdict (into the shim's log).
+        "steps.check.outputs.check_run_id": "1",
+        "github.repository": repo, "github.event.pull_request.number": pr,
+        "github.event.pull_request.head.sha": head_sha,
+        "github.workspace": str(work), "runner.temp": str(tmp),
+    }
+
+
+def session_stats(result):
+    return {"cost_usd": result.get("total_cost_usd") or 0, "turns": result.get("num_turns"),
+            "is_error": result.get("is_error")}
+
+
+def run_case(run, repo, pr):
+    out = OUT / run["label"] / f"{repo.replace('/', '-')}-{pr}"
+    done = out / "case.json"
+    if done.exists() and json.loads(done.read_text())["error"] is None:
+        return None
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    (out / "gh.jsonl").touch()
+    case = {"repo": repo, "pr": pr, "model": run["model"], "korg": run["korg"],
+            "benchmark": BENCHMARK_SHA, "golden": run["golden"][(repo, pr)],
+            "sessions": {}, "error": None}
+    # Outside this checkout, so no session can read its way to the golden comments.
+    with tempfile.TemporaryDirectory(prefix="korg-eval-") as scratch:
+        work, tmp = Path(scratch) / "work", Path(scratch) / "runner-temp"
+        tmp.mkdir()
+        try:
+            case["head_sha"] = checkout(repo, pr, work)
+            values = values_for(run, repo, pr, case["head_sha"], work, tmp)
+            base = {
+                "HOME": str(Path.home()), "LANG": "C.UTF-8", "TERM": "dumb",
+                "PATH": f"{HERE / 'shim'}:{KORG / 'plugins/korg/bin'}:{Path(run['claude']).parent}:/usr/bin:/bin",
+                "GH_SHIM_LOG": str(out / "gh.jsonl"), "GH_SHIM_REAL": run["gh"],
+                "GH_SHIM_TOKEN": run["gh_token"],
+                "GITHUB_REPOSITORY": repo, "GITHUB_WORKSPACE": str(work), "RUNNER_TEMP": str(tmp),
+            }
+
+            p = subprocess.run(["bash", "-e", "-c", run["reviewers"]["run"]], cwd=work,
+                               env=base | step_env(run["reviewers"], values),
+                               capture_output=True, text=True)
+            (out / "reviewers.log").write_text(p.stdout + p.stderr)
+            for log in sorted((tmp / "review").glob("*.jsonl")):
+                for line in log.read_text().splitlines():
+                    event = json.loads(line)
+                    if event.get("type") == "result":
+                        case["sessions"][log.stem] = session_stats(event)
+            if (tmp / "review" / "findings").is_dir():
+                shutil.copytree(tmp / "review" / "findings", out / "findings")
+            if p.returncode != 0:
+                # In CI the job fails here and the orchestrator never starts.
+                raise RuntimeError("the reviewers step failed; see reviewers.log")
+
+            action = run["action"]
+            p = subprocess.run(
+                [run["claude"], "-p", expand(action["with"]["prompt"], values),
+                 *shlex.split(expand(action["with"]["claude_args"], values)),
+                 "--output-format", "json", "--no-session-persistence"],
+                cwd=work, env=base | step_env(action, values), stdin=subprocess.DEVNULL,
+                capture_output=True, text=True)
+            (out / "result.json").write_text(p.stdout)
+            (out / "orchestrator.stderr").write_text(p.stderr)
+            result = json.loads(p.stdout)
+            case["sessions"]["orchestrator"] = session_stats(result)
+            if result.get("is_error"):
+                raise RuntimeError(f"orchestrator: {str(result.get('result'))[:200]}")
+        except Exception as e:
+            case["error"] = str(e)
+    case["cost_usd"] = round(sum(s["cost_usd"] for s in case["sessions"].values()), 4)
+    done.write_text(json.dumps(case, indent=1))
+    print(f"{repo}#{pr}: cost={case['cost_usd']:.2f} error={case['error']}", flush=True)
+    return case["error"]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("label")
+    ap.add_argument("cases", nargs="*", metavar="owner/repo#N")
+    ap.add_argument("--jobs", type=int, default=3)
+    ap.add_argument("--model", default="opus")
+    a = ap.parse_args()
+
+    comments = golden()
+    cases = [tuple(c.split("#")) for c in a.cases] or sorted(comments)
+    unknown = [f"{r}#{n}" for r, n in cases if (r, n) not in comments]
+    if unknown:
+        sys.exit(f"not benchmark PRs: {', '.join(unknown)}")
+
+    steps = yaml.safe_load((KORG / ".github/workflows/pr-review.yml").read_text())[
+        "jobs"]["claude-review"]["steps"]
+    run = {
+        "label": a.label, "model": a.model, "golden": comments,
+        "claude": shutil.which("claude"), "gh": shutil.which("gh"),
+        "korg": git(KORG, "describe", "--always", "--dirty"),
+        # Found by name and by action: a rename there stops the run here.
+        "reviewers": next(s for s in steps if s.get("name") == "Run the reviewers"),
+        "action": next(s for s in steps
+                       if str(s.get("uses", "")).startswith("anthropics/claude-code-action")),
+    }
+    if not run["claude"] or not run["gh"]:
+        sys.exit("needs claude and gh on PATH")
+    run["gh_token"] = subprocess.run([run["gh"], "auth", "token"], check=True,
+                                     capture_output=True, text=True).stdout.strip()
+    # Every expression the two steps use is resolved once here, before any session is paid for.
+    probe = values_for(run)
+    for step in (run["reviewers"], run["action"]):
+        step_env(step, probe)
+    expand(run["action"]["with"]["prompt"], probe)
+    expand(run["action"]["with"]["claude_args"], probe)
+
+    with ThreadPoolExecutor(a.jobs) as pool:
+        errors = [e for e in pool.map(lambda c: run_case(run, *c), cases) if e]
+    if errors:
+        sys.exit(f"{len(errors)} case(s) failed; rerun to retry them")
+
+
+main()

@@ -13,7 +13,9 @@ loop. `README.md` is the user-facing manual; this file is how korg itself is bui
 - `plugins/korg/hooks/hooks.json`: plugin hooks.
 - `.github/workflows/pr-review.yml`, `base-guard.yml`: reusable workflows projects call;
   `ci.yml`: korg's own CI. `docs/callers.md`: what a project adds to call them.
-- `tests/`: pytest for `bin/`, with stubbed `gh`/`curl`/`korg-config` on PATH.
+- `tests/`: pytest for `bin/` and the eval `gh` shim, with stubbed `gh`/`curl`/`korg-config` on PATH.
+- `evals/pr-review/`: runs the review on public benchmark PRs and scores what it would have
+  posted against their known issues; see its `README.md`.
 
 ## Principles
 
@@ -64,8 +66,8 @@ loop. `README.md` is the user-facing manual; this file is how korg itself is bui
 - **Try a change**: in a consuming project's checkout, `claude --plugin-dir
   <this checkout>/plugins/korg`. Nothing needs committing or releasing.
 - **Checks**: `.korg.yml` wires them into `/korg:commit`: `shellcheck`, `actionlint` and
-  `claude plugin validate` for lint, `scripts/test` for tests (pytest, only when `bin/`, `tests/`
-  or the gate itself changed). CI runs all but `claude plugin
-  validate`, which needs the Claude CLI.
+  `claude plugin validate` for lint, `scripts/test` for tests (pytest, only when `bin/`, the eval
+  `gh` shim, `tests/` or the gate itself changed). CI runs all but `claude plugin validate`,
+  which needs the Claude CLI.
 - **PRs and releases**: open PRs through `/korg:open-pr`; release per principle 9, then bump each
   consuming project's pin through its own PR.

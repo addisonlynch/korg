@@ -11,6 +11,7 @@ reviewing a diff (`pr-review`).
 - a command's output (name the command and the line to look for)
 - a run on a consuming project: the skill or workflow, the throwaway ticket or PR it ran on,
   and what it produced
+- an eval run (`evals/pr-review/`): the label, and the summary `judge` printed for it
 
 "It works" is not a criterion.
 
@@ -23,7 +24,13 @@ branch the change adds or fixes.
 ## Skills and workflows: a real run, no test
 
 A `SKILL.md`, its `reference/` files, or a reusable workflow is proven by a real run (CLAUDE.md
-principle 10). A pytest that greps a skill's text is not a check; delete it.
+principle 10). A pytest that greps a skill's text is not a check; delete it. A change to what
+`pr-review` finds can also cite an eval run before and after it.
+
+## `evals/`: the shim is tested, the rest is run
+
+`evals/pr-review/shim/gh` is deterministic like `bin/`: a pytest case in `tests/`. `run` and
+`judge` are proven by an eval run.
 
 ## Docs and config
 
