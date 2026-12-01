@@ -43,9 +43,11 @@ everything it needs.
 Estimate whether this fits in one autonomous run (~2 hours). If larger (a multi-file refactor,
 a new subsystem, anything requiring design decisions), say:
 
-> "This sounds larger than one autonomous run. Want to break it down with /korg:to-tickets, or write a PRD first with /korg:to-prd?"
+> "This sounds larger than one autonomous run. Want to break it into tickets, or write a PRD first with /korg:to-prd?"
 
-Don't proceed until scoped to ~2 hours.
+To break it into tickets, read `../to-tickets/SKILL.md` from this skill's base directory and
+follow its Steps 2 to 6 in place of the rest of this skill: they file dependent tickets as one
+epic queued through its parent. Otherwise don't proceed until scoped to ~2 hours.
 
 ### Step 3: Hazard check
 
