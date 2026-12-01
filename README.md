@@ -127,7 +127,7 @@ frontmatter and fills `consumed_by` with the parent ticket.
 | `/korg:to-tickets` | Break a PRD, parent issue or conversation into vertical-slice tickets with blocked-by links, after you approve the breakdown |
 | `/korg:open-pr` | `/korg:commit`, then open the PR with a structured description and request review |
 | `/korg:pr-review` | The review bot's instructions: correctness, fitness and altitude reviewers, one review, the `agent-review` check |
-| `/korg:agent-ticket` | Work one Linear ticket end to end: implement, open the PR, request review; or one fix round (`--ci-respond`) |
+| `/korg:agent-ticket` | Work one Linear ticket end to end: implement, open the PR, request review (`--implement`/`-i`; `--ci-implement` in CI); or one fix round (`--ci-respond`) |
 | `/korg:groom-backlog` | Triage the backlog: stale, stuck, unready, mislabelled and duplicate tickets, and queue the ones whose blockers are done |
 
 Project rules in `.claude/rules/*.md` (with optional `paths:` frontmatter) and the root
