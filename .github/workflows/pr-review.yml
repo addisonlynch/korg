@@ -252,7 +252,7 @@ jobs:
             cat "$out/$lens.stderr"
             jq -c 'select(.type == "result") | {subtype, is_error, num_turns, total_cost_usd}' "$out/$lens.jsonl" || true
             jq -s . "$out/$lens.jsonl" > "$out/execution-$lens.json" || true
-            jq -r 'select(.type == "result" and .subtype == "success" and .is_error == false) | .result // empty' \
+            jq -r 'select(.type == "result" and .subtype == "success" and .is_error == false) | .result // "" | select(test("\\S"))' \
               "$out/$lens.jsonl" > "$out/findings/$lens.md" || true
             cat "$out/findings/$lens.md"
             echo "::endgroup::"
