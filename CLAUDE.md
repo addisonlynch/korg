@@ -4,16 +4,9 @@ korg is a Claude Code plugin and a set of reusable GitHub workflows that give a 
 harness: commit gates, ticket planning in Linear, PR review, and (to follow) an autonomous ticket
 loop. `README.md` is the user-facing manual; this file is how korg itself is built.
 
-## Layout
-
-- `plugins/korg/skills/<name>/SKILL.md` (+ `reference/`): the `/korg:<name>` skills.
-- `plugins/korg/bin/`: commands on PATH while the plugin is enabled; called by bare name from
-  skills and by `<korg checkout>/plugins/korg/bin/<name>` from workflow steps, which also put that
-  directory on `GITHUB_PATH` because the scripts call each other by bare name.
-- `plugins/korg/hooks/hooks.json`: plugin hooks.
-- `.github/workflows/pr-review.yml`, `base-guard.yml`: reusable workflows projects call;
-  `ci.yml`: korg's own CI. `docs/callers.md`: what a project adds to call them.
-- `tests/`: pytest for `bin/`, with stubbed `gh`/`curl`/`korg-config` on PATH.
+`plugins/korg/bin/` is on PATH while the plugin is enabled, so skills call its scripts by bare
+name, and so do the scripts themselves: a workflow step that runs one by path also puts the
+directory on `GITHUB_PATH`.
 
 ## Principles
 
@@ -41,9 +34,8 @@ loop. `README.md` is the user-facing manual; this file is how korg itself is bui
 
 **Change and release**
 
-8. **Pin every upstream.** Actions and downloaded tools by commit SHA (with the version as a
-   comment), packages by exact version, and korg's reusable workflows and CI clones by tag. An
-   upgrade is a reviewed bump, never a floating ref.
+8. **Pin every upstream.** Downloaded tools by commit SHA, packages by exact version, CI clones
+   of korg by tag; `scripts/lint-text` checks every `uses:`. An upgrade is a reviewed bump.
 9. **A release is one commit.** Bump `plugins/korg/.claude-plugin/plugin.json`, tag the same
    commit `vX.Y.Z`, and pin that tag in `docs/callers.md`. `v*` tags cannot be moved or deleted.
 10. **Prove a change on a real consumer.** `bin/` gets deterministic tests here. Skills and
@@ -56,16 +48,14 @@ loop. `README.md` is the user-facing manual; this file is how korg itself is bui
 **Public repo**
 
 12. **Everything merged is public at once.** No project names, ticket ids, private paths,
-    hostnames or incident anecdotes. Comments state present-tense constraints; history and
-    incidents belong in the PR description.
+    hostnames or incident anecdotes (`scripts/lint-text` catches some of these). Comments state
+    present-tense constraints; history and incidents belong in the PR description.
 
 ## Working on korg
 
 - **Try a change**: in a consuming project's checkout, `claude --plugin-dir
   <this checkout>/plugins/korg`. Nothing needs committing or releasing.
-- **Checks**: `.korg.yml` wires them into `/korg:commit`: `shellcheck`, `actionlint` and
-  `claude plugin validate` for lint, `scripts/test` for tests (pytest, only when `bin/`, `tests/`
-  or the gate itself changed). CI runs all but `claude plugin
-  validate`, which needs the Claude CLI.
+- **Checks**: CI runs every `commands.lint` check but `claude plugin validate`, which needs the
+  Claude CLI.
 - **PRs and releases**: open PRs through `/korg:open-pr`; release per principle 9, then bump each
   consuming project's pin through its own PR.

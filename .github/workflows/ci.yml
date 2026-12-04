@@ -20,6 +20,8 @@ jobs:
           python-version: "3.12"
       - name: shellcheck
         run: shellcheck plugins/korg/bin/* scripts/*
+      - name: lint-text
+        run: scripts/lint-text
       - name: actionlint
         run: |
           bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) 1.7.12

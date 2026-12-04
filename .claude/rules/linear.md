@@ -3,14 +3,8 @@
 ## Talking to Linear
 
 The team key and workspace urlKey are `linear.team` and `linear.workspace` in `.korg.yml`.
-Address everything by **name** (team key, label names, state names). Linear's API
-filters by name server-side, so nothing pins an id.
-
-- **Interactive / skills**: the `linear` MCP server in `.mcp.json` (`get_issue`, `list_issues`,
-  `save_issue`, `save_comment`, `list_issue_labels`).
-- **Shell / CI scripts**: `linear-issue <ID>` (on PATH from the plugin): one GraphQL query,
-  state and labels expanded to names. Raw GraphQL: `POST https://api.linear.app/graphql`,
-  header `Authorization: $LINEAR_API_KEY`.
+Address teams, labels and states by **name**, never by id. Interactive sessions use the
+`linear` MCP server; shell and CI use `linear-issue <ID>`.
 
 ## Agent identity: who acts as whom
 
@@ -48,14 +42,6 @@ it, and the PR or run it came from:
 
 The full taxonomy lives in `.korg/label-taxonomy.md`. Read it before applying, creating or
 renaming a label.
-
-## Statuses
-
-- **Backlog:** Backlog, Needs Shaping
-- **Unstarted:** Todo
-- **Started:** In Progress, In Review, Needs Human, Ready to Merge
-- **Completed:** Done
-- **Canceled:** Canceled, Duplicate
 
 ## Who moves state
 
