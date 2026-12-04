@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Checks CLAUDE.md principles 8, 9 and 12, and that the files, skills and bin commands a skill
+# names exist. Prints each violation and exits 1 when there is any.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 2
+
+fail=0
+bad() { echo "lint-text: $*"; fail=1; }
+
+version=$(jq -r .version plugins/korg/.claude-plugin/plugin.json)
+while IFS=: read -r file line text; do
+  ref=$(sed -E 's/^[[:space:]-]*uses:[[:space:]]*//' <<<"$text")
+  case "$ref" in
+    ./*) ;;
+    */korg/.github/workflows/*@v*)
+      [[ "$ref" =~ @v[0-9]+\.[0-9]+\.[0-9]+$ ]] || bad "$file:$line: korg ref not pinned by tag: $ref"
+      [[ "$file" != docs/callers.md || "$ref" == *"@v$version" ]] \
+        || bad "$file:$line: pins $ref, but plugin.json is $version" ;;
+    *) [[ "$ref" =~ @[0-9a-f]{40}\ \#\ v[0-9] ]] || bad "$file:$line: not pinned by SHA with a version comment: $ref" ;;
+  esac
+done < <(grep -nE '^[[:space:]-]*uses:' .github/workflows/*.yml docs/callers.md)
+
+skills=plugins/korg/skills
+prefixes=$(find plugins/korg/bin -type f -name '*-*' -printf '%f\n' | cut -d- -f1 | sort -u | paste -sd'|')
+for f in "$skills"/*/SKILL.md "$skills"/*/*/*.md; do
+  skill_dir=$(cut -d/ -f1-4 <<<"$f")
+  while read -r s; do
+    [ -d "$skills/$s" ] || bad "$f: names korg:$s, which is not a skill"
+  done < <(grep -oE '(^|[^a-z-])/?korg:[a-z-]+' "$f" | sed -E 's/.*korg://' | sort -u)
+  while read -r r; do
+    case "$r" in
+      ../../*) p="$(dirname "$f")/$r" ;;
+      *) p="$skill_dir/${r#\$\{CLAUDE_SKILL_DIR\}/}" ;;
+    esac
+    [ -f "$p" ] || bad "$f: names $r, which does not exist"
+  done < <(grep -oE '(\$\{CLAUDE_SKILL_DIR\}/|\.\./\.\./[a-z-]+/)?reference/[a-z-]+\.md|\$\{CLAUDE_SKILL_DIR\}/[a-z-]+\.md' "$f" | sort -u)
+  # A command is a token that opens an inline code span or a code-block line and takes arguments,
+  # and starts like a bin script's name.
+  while read -r c; do
+    [ -x "plugins/korg/bin/$c" ] || [ -d "$skills/$c" ] || bad "$f: runs $c, which is not in plugins/korg/bin/"
+  done < <(grep -ohE "(\`|^)($prefixes)-[a-z-]+ " "$f" | tr -d '` ' | sort -u)
+done
+
+for b in plugins/korg/bin/*; do
+  grep -rqw -- "$(basename "$b")" tests/ || bad "$b: no test in tests/ names it"
+done
+grep -rlE 'skills/[a-z-]+/(SKILL|reference/)' tests/ | sed 's/^/lint-text: reads skill text, which is no check: /' | grep . && fail=1
+
+files() { git ls-files -z --cached --others --exclude-standard; }
+files | xargs -0 grep -nE '\.ts\.net|/home/[a-z]|/Users/[A-Za-z]' | sed 's/^/lint-text: private host or path: /' | grep . && fail=1
+# ABC, XYZ and PROJ are the placeholder teams docs may use; UTF-8 and SHA-1 are not ticket ids.
+files | xargs -0 grep -noE '\b[A-Z]{2,6}-[0-9]+\b' | grep -vE ':(ABC|XYZ|PROJ|UTF|SHA)-[0-9]+$' \
+  | sed 's/^/lint-text: ticket id: /' | grep . && fail=1
+
+exit "$fail"

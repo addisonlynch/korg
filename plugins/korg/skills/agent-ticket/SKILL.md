@@ -51,8 +51,8 @@ The queue is the Linear `agent-ready` label. The dispatcher consumes it at dispa
 does, and re-queueing is a human act. A local run leaves the label as the human set it. The
 branch `agent/<TEAM>-N` (no slug suffix) is the ticket's one branch.
 
-Linear's GitHub integration owns every code-ticket state transition; the agent writes state only
-where no git event exists:
+Code-ticket state moves with the PR, through the project's Linear GitHub integration or its
+human; the agent writes state only where no PR exists:
 
 - **A bail:** a comment saying what the human must decide, then `Needs Human`, assigned to the
   owner, and `agent-ready` removed if present. Each bail below says how the run exits.
@@ -168,7 +168,7 @@ report the error with a non-zero exit; do not delete or overwrite anything.
 
 ## Step 3: implement
 
-Do not write Linear state here: it is integration-owned.
+Do not write Linear state here.
 
 Keep a running log of implementation notes as you go: every decision that was not in the spec,
 every departure from the obvious approach, every tradeoff the reviewer should know. Step 4 posts

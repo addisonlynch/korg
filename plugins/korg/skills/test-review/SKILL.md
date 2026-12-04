@@ -23,18 +23,7 @@ one.
 
 ## Scope
 
-Only test files this change touched:
-
-```sh
-{ git diff --name-only HEAD; git ls-files --others --exclude-standard; } \
-  | grep -E '(test_|_test\.|\.test\.|/tests/|/__tests__/)'
-```
-
-Untracked files are included because a new test file is invisible to `git diff HEAD` until it
-is staged. Scope is `HEAD`, not `<default branch>...HEAD`: on a branch's first commit the
-latter is empty and reviews nothing.
-
-If the list is empty, stop.
+Only the test files `korg-changed-tests` prints. If it prints none, stop.
 
 ## Step 0: should this test exist
 
@@ -98,7 +87,7 @@ add a real assertion on the intended behavior.
 
 ## Process
 
-1. Identify changed test files (command above).
+1. Identify changed test files (`korg-changed-tests`).
 2. Run Step 0.
 3. For each remaining file: read it fully; list each test's assertions and answer the tautology
    question; run the mock count; check for database mocking; check snapshot rules when

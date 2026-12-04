@@ -55,13 +55,10 @@ Invariants:
 
 Run `commands.lint`. If anything still fails after auto-fix, stop and report.
 
-## Gate 2: Test review (skip if `--quick` outside CI, or no test files changed)
+## Gate 2: Test review (skip if `--quick` outside CI)
 
-```sh
-{ git diff --name-only HEAD; git ls-files --others --exclude-standard; } | grep -E '(test_|_test\.|\.test\.|/tests/|/__tests__/)'
-```
-If any match, run `/korg:test-review`. It runs before deslop so deslop reviews the tests as
-they will be committed.
+If `korg-changed-tests` prints any file, run `/korg:test-review`. It runs before deslop so
+deslop reviews the tests as they will be committed.
 
 ## Gate 3: Deslop (skip if `--quick` outside CI)
 
