@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Checks CLAUDE.md principles 8, 9 and 12, and that the files, skills and bin commands a skill
 # names exist. Prints each violation and exits 1 when there is any.
-set -uo pipefail
+# No pipefail: each check ends in `grep . && fail=1`, so a grep that errors on one file (deleted on
+# disk, still in the index) must not mask the violations it printed for the others.
+set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
 fail=0
