@@ -57,6 +57,8 @@ linear:
   owner: Ada      # Linear user name; escalated tickets, and ones roadmap files with no person present, are assigned to them
 planning:
   # Every label on the team and when to apply it. The project owns it; korg never edits it.
+  # It needs an area section, or a line stating the project has no area labels: without one,
+  # roadmap, to-prd and to-tickets stop.
   label_taxonomy: .korg/label-taxonomy.md
   # Optional. What an unattended run must never do, and what a ticket touching a sensitive area
   # must say. roadmap --auto, to-tickets and groom-backlog refuse agent-ready work it forbids, and
@@ -94,7 +96,7 @@ agent:
 The planning skills talk to Linear the way the project's Linear rule in `.claude/rules/` says
 (including the italic filer line a non-interactive job opens a ticket with), and assume:
 
-- states `Backlog`, `Needs Shaping`, `Todo`, `Needs Human`;
+- states `Backlog`, `Needs Shaping`, `Todo`, `In Progress`, `Needs Human`;
 - type labels `bug`, `chore`, `idea`, `spike`, and `agent-ready`, `auto-filed`;
 - `model:opus`, `model:sonnet`, `model:haiku` route the runner's model; `model:fable` marks
   interactive-only work and never coexists with `agent-ready`;

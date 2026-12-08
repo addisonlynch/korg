@@ -22,6 +22,10 @@ Apply only when obvious; shaped feature work carries no type label.
 - `spike`: the deliverable is a document or finding, not a code change. May be `agent-ready`;
   carries no `model:*` label.
 
+## Area: none
+
+korg has no area labels: the repo is small enough that a ticket's title names its area.
+
 ## Model: `Model` group
 
 `model:opus`, `model:sonnet`, `model:haiku`, `model:fable`. The runner's model routing input,
