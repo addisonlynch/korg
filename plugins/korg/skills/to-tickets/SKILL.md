@@ -70,10 +70,10 @@ edges can point at real identifiers:
 - **parent**: the parent issue from Step 1 or, for an epic, the parent created here, when there is one
 - **blocked by**: Linear's native blocking relation to each blocker
 - `title`: concise, max 60 chars
-- `labels` per `planning.label_taxonomy`: the best-fit area label for **that ticket**
-  (none only when the taxonomy opts out of areas), a `model:*` label
-  per `/korg:roadmap`'s model routing, and `agent-ready` **only on a ticket with no blockers**,
-  not `model:fable`, that the hazards file does not forbid. The runner ignores blocking links,
+- `labels` per `planning.label_taxonomy`: for **that ticket**, at least one area label (the
+  best fit, plus every other area that applies; none only when the taxonomy opts out of areas),
+  a `model:*` label per `/korg:roadmap`'s model routing, and `agent-ready` **only on a ticket
+  with no blockers**, not `model:fable`, that the hazards file does not forbid. The runner ignores blocking links,
   so a blocked ticket queued now could run before its blockers land. **As one epic**: no
   `agent-ready` on any child. Once every child exists, run `agent-epic order <parent>`; when it
   exits 0, put `agent-ready` on the parent only, and otherwise show the user its refusal and

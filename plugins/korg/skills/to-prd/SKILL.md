@@ -97,8 +97,8 @@ hierarchy):
 - `title`: the PRD's feature name, max 60 chars
 - `description`: a one-paragraph summary, the PRD's path, and the key out-of-scope items as
   bullets
-- `labels`: the best-fit area label for the feature as a whole, per `planning.label_taxonomy`;
-  none only when the taxonomy opts out of areas
+- `labels`: for the feature as a whole, per `planning.label_taxonomy`, at least one area label:
+  the best fit, plus every other area that applies; none only when the taxonomy opts out of areas
 
 Set the PRD's `consumed_by` to its identifier.
 

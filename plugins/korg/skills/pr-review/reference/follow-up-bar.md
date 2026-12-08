@@ -60,15 +60,15 @@ if genuinely optional.
 
 File the issue on team `linear.team` through the project's Linear MCP server, labelled per the
 taxonomy at `planning.label_taxonomy`. If that taxonomy neither has an area section nor opts out
-of areas (a line stating the project has no area labels), file no follow-up in this review: say
-once, in the summary, `planning.label_taxonomy (<path>) has no area section: add one, or a line
-stating this project has no area labels`.
+of areas (a line stating the project has no area labels), file the follow-ups as usual with no
+area label, and say once, in the summary's theme sentence, `planning.label_taxonomy (<path>) has
+no area section: add one, or a line stating this project has no area labels`.
 
 - **`auto-filed`**: always. The description also opens with the italic filer line, naming
   this bot and the PR the finding came from, as the project's Linear rule specifies for a
   ticket filed by a non-interactive job.
-- **Area label**: the best-fit area label for the changed path; none only when the taxonomy
-  opts out of areas.
+- **Area labels**: for the changed path, at least one area label: the best fit, plus every other
+  area that applies; none when the taxonomy opts out of areas or has no area section (above).
 - **`bug`**: when the finding is a defect rather than a gap or an enhancement.
 - **Never `agent-ready`.** Queueing a ticket for an unattended agent run is a human act; a
   diff the reviewer read must not be able to start one.

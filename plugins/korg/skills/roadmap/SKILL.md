@@ -131,12 +131,12 @@ Create the issue on team `linear.team`:
 - `title`: concise, max 60 chars
 - `description`: markdown. When the caller is a non-interactive job rather than a person, open
   with the italic filer line the project's Linear rule specifies.
-- `labels` (by name), per the taxonomy at `planning.label_taxonomy`: the best-fit area label
-  (none only when the taxonomy opts out of areas), the type label when one clearly applies, a
-  `model:*` label (below) when the item is a code change, and on the `--auto` path
-  `agent-ready`. A multi-ticket initiative becomes a parent issue with sub-issues
-  (native hierarchy); stamp `spike` if the deliverable is a document, not a
-  diff.
+- `labels` (by name), per the taxonomy at `planning.label_taxonomy`: at least one area label
+  (the best fit, plus every other area that applies; none only when the taxonomy opts out of
+  areas), the type label when one clearly applies, a `model:*` label (below) when the item is a
+  code change, and on the `--auto` path `agent-ready`. A multi-ticket initiative becomes a
+  parent issue with sub-issues (native hierarchy); stamp `spike` if the deliverable is a
+  document, not a diff.
 
 Confirm with a hyperlink built from the response's `identifier`:
 
