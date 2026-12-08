@@ -21,10 +21,11 @@ expansion. Propose cuts and clarifications, not additions.
 
 ## Scope flag
 
-- (default): the whole open backlog: `Backlog`, `Needs Shaping`, `Todo`, and anything stuck in
-  `Needs Human`.
+- (default): the whole open backlog: `Backlog`, `Needs Shaping`, `Todo`, `In Progress`, and
+  anything stuck in `Needs Human`.
 - **`--new`** (`-n`): only the untriaged slice: open items with no type label (`bug`, `chore`,
-  `idea`, `spike`) and no `agent-ready`.
+  `idea`, `spike`) and no `agent-ready`, plus, when `planning.label_taxonomy` lists area labels,
+  items with no area label.
 
 ## Step 1: Pull the backlog
 
@@ -51,6 +52,8 @@ Flag, with each ticket as a hyperlink:
 - **Empty body**: not actionable. Recommend sharpen or cancel.
 - **Possible duplicate**: near-identical titles or overlapping scope; search to confirm.
   Recommend merging into the older ticket.
+- **No area label**: only when `planning.label_taxonomy` lists area labels. List every one;
+  propose an area only where Step 4 would.
 
 Resolve none of these yourself; they go in the report. Before recommending any re-queue, run
 [`reference/requeue-gate.md`](reference/requeue-gate.md).
@@ -76,7 +79,7 @@ Propose a label only where one **clearly** applies per `planning.label_taxonomy`
 is the failure mode, so stay quiet when unclear.
 
 - **Type**, only when obvious.
-- **Area**, only where it clearly fits.
+- **Area**, only where it clearly fits, under "No area label" rather than "Re-tag".
 - **Routing:**
   - `agent-ready`: scoped to ~one autonomous run (~2h) with acceptance criteria, or a `spike`,
     and no blocker that is not `Done` (the runner ignores blocking links).
@@ -121,6 +124,9 @@ One report, grouped by action, every ticket a hyperlink
 
 ### Stale — review (no auto-cancel)
 - [<ID> — title](url) — untouched 34d; still relevant?
+
+### No area label ({N}: {state} {n}, {state} {n})
+- [<ID> — title](url) — {state} → suggest: add `{area}` | no clear fit
 
 ### Duplicate / merge candidates
 - [<ID> — title](url) — duplicate of [<ID>](url); cancel newer

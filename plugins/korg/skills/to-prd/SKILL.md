@@ -11,6 +11,9 @@ one. If `linear.team`, `linear.workspace`, `planning.label_taxonomy`, `planning.
 `rules.testing_signal` is unset, stop: the project has not configured korg's planning layer.
 Relative paths in it are from the project root, and a leading `~` is expanded. Talk to Linear the way the
 project's Linear rule in `.claude/rules/` says.
+If the taxonomy at `planning.label_taxonomy` neither has an area section nor opts out of areas
+(a line stating the project has no area labels), stop with `planning.label_taxonomy (<path>) has
+no area section: add one, or a line stating this project has no area labels`.
 
 **Do not interview the user.** Synthesize from the conversation. If critical information is
 genuinely missing, ask one focused question before proceeding.
@@ -94,7 +97,8 @@ hierarchy):
 - `title`: the PRD's feature name, max 60 chars
 - `description`: a one-paragraph summary, the PRD's path, and the key out-of-scope items as
   bullets
-- `labels`: the area labels that apply to the feature as a whole, per `planning.label_taxonomy`
+- `labels`: the best-fit area label for the feature as a whole, per `planning.label_taxonomy`;
+  none only when the taxonomy opts out of areas
 
 Set the PRD's `consumed_by` to its identifier.
 

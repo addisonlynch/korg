@@ -9,6 +9,9 @@ Names like `linear.team` are keys of the project's `.korg.yml`; `korg-config <ke
 If `linear.team`, `linear.workspace`, `planning.label_taxonomy` or `rules.testing_signal` is
 unset, stop: the project has not configured korg's planning layer. Relative paths in it are from the project root, and a leading `~` is expanded. Talk to Linear the way the project's Linear rule in
 `.claude/rules/` says, and address teams, labels and states by name.
+If the taxonomy at `planning.label_taxonomy` neither has an area section nor opts out of areas
+(a line stating the project has no area labels), stop with `planning.label_taxonomy (<path>) has
+no area section: add one, or a line stating this project has no area labels`.
 
 **`--auto`** (`-a`): scope and queue for the autonomous agent runner: full context grilling, and
 the item is marked `agent-ready`. Without the flag, quick capture only.
@@ -128,9 +131,10 @@ Create the issue on team `linear.team`:
 - `title`: concise, max 60 chars
 - `description`: markdown. When the caller is a non-interactive job rather than a person, open
   with the italic filer line the project's Linear rule specifies.
-- `labels` (by name), per the taxonomy at `planning.label_taxonomy`: the area and type labels
-  that clearly apply, a `model:*` label (below) when the item is a code change, and on the
-  `--auto` path `agent-ready`. A multi-ticket initiative becomes a parent issue with sub-issues
+- `labels` (by name), per the taxonomy at `planning.label_taxonomy`: the best-fit area label
+  (none only when the taxonomy opts out of areas), the type label when one clearly applies, a
+  `model:*` label (below) when the item is a code change, and on the `--auto` path
+  `agent-ready`. A multi-ticket initiative becomes a parent issue with sub-issues
   (native hierarchy); stamp `spike` if the deliverable is a document, not a
   diff.
 

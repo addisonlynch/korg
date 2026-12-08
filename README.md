@@ -57,6 +57,8 @@ linear:
   owner: Ada      # Linear user name; escalated tickets, and ones roadmap files with no person present, are assigned to them
 planning:
   # Every label on the team and when to apply it. The project owns it; korg never edits it.
+  # It needs an area section, or a line stating the project has no area labels: without one,
+  # roadmap, to-prd and to-tickets stop, and pr-review files no follow-ups.
   label_taxonomy: .korg/label-taxonomy.md
   # Optional. What an unattended run must never do, and what a ticket touching a sensitive area
   # must say. roadmap --auto, to-tickets and groom-backlog refuse agent-ready work it forbids, and
