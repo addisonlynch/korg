@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Checks CLAUDE.md principles 8, 9 and 12, and that the files, skills and bin commands a skill
 # names exist. Prints each violation and exits 1 when there is any.
-set -uo pipefail
+# No pipefail: each check ends in `grep . && fail=1`, so a grep that errors on one file (deleted on
+# disk, still in the index) must not mask the violations it printed for the others.
+set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
 fail=0
@@ -44,14 +46,12 @@ done
 for b in plugins/korg/bin/*; do
   grep -rqw -- "$(basename "$b")" tests/ || bad "$b: no test in tests/ names it"
 done
-# Fail on output, not a pipeline's status: a grep erroring on one file (deleted on disk, still in
-# the index) fails the pipeline while still printing the violations it found elsewhere.
-report() { [ -z "$2" ] || { while IFS= read -r l; do echo "lint-text: $1: $l"; done <<<"$2"; fail=1; }; }
-report "reads skill text, which is no check" "$(grep -rlE 'skills/[a-z-]+/(SKILL|reference/)' tests/)"
+grep -rlE 'skills/[a-z-]+/(SKILL|reference/)' tests/ | sed 's/^/lint-text: reads skill text, which is no check: /' | grep . && fail=1
 
 files() { git ls-files -z --cached --others --exclude-standard; }
-report "private host or path" "$(files | xargs -0 grep -snE '\.ts\.net|/home/[a-z]|/Users/[A-Za-z]')"
+files | xargs -0 grep -nE '\.ts\.net|/home/[a-z]|/Users/[A-Za-z]' | sed 's/^/lint-text: private host or path: /' | grep . && fail=1
 # ABC, XYZ and PROJ are the placeholder teams docs may use; UTF-8 and SHA-1 are not ticket ids.
-report "ticket id" "$(files | xargs -0 grep -snoE '\b[A-Z]{2,6}-[0-9]+\b' | grep -vE ':(ABC|XYZ|PROJ|UTF|SHA)-[0-9]+$')"
+files | xargs -0 grep -noE '\b[A-Z]{2,6}-[0-9]+\b' | grep -vE ':(ABC|XYZ|PROJ|UTF|SHA)-[0-9]+$' \
+  | sed 's/^/lint-text: ticket id: /' | grep . && fail=1
 
 exit "$fail"
