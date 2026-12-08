@@ -23,7 +23,7 @@ branch the change adds or fixes.
 ## Skills and workflows: a real run, no test
 
 A `SKILL.md`, its `reference/` files, or a reusable workflow is proven by a real run (CLAUDE.md
-principle 10). A pytest that greps a skill's text is not a check; delete it.
+principle 10), not by a pytest that reads its text (`scripts/lint-text` refuses one).
 
 ## Docs and config
 

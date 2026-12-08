@@ -181,8 +181,8 @@ note at the top that inline posting failed.
    label so its absence means "reviewed":
    `gh api --method DELETE repos/{REPO}/issues/{PR_NUMBER}/labels/needs-review` (use `gh api`;
    `gh pr edit` errors on GitHub's sunset Projects-classic query). That label removal is the
-   run's final write: responder labels stay untouched, and Linear state stays with the human
-   and the GitHub integration (the human drives merge; the integration owns `In Review`/`Done`).
+   run's final write: responder labels stay untouched, and Linear state is not this run's to
+   write.
    The human reads your review and decides: merge, request a fix round, fix it themselves, or
    close. This runs the same for agent PRs and human PRs.
 

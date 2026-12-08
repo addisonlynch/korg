@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Untracked files count: `git diff HEAD` cannot see a new file until it is staged. The base is
+# HEAD, not the default branch, which on a branch's first commit would show nothing. Each git
+# read runs on its own so a failure exits non-zero instead of reading as "no tests".
+set -euo pipefail
+
+changed=$(git diff --name-only HEAD)
+untracked=$(git ls-files --others --exclude-standard)
+printf '%s\n%s\n' "$changed" "$untracked" \
+  | grep -E '(test_|_test\.|\.test\.|/tests/|/__tests__/)' || [ $? -eq 1 ]
