@@ -12,7 +12,8 @@ The korg-specific checks the correctness reviewer applies on top of its own chec
 
 - Flag a failure that exits zero or prints nothing. Errors exit non-zero with the reason; a
   safer-default fallback prints a `::warning::` (principle 6).
-- Flag a new branch in a script with no pytest case covering it.
+- Flag a new branch in a script with no pytest case covering it. `scripts/lint-text` checks only
+  that some file in `tests/` names each script, not that a test covers it.
 
 ## Workflows
 
