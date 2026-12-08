@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # korg's pytest suite, run only when the change touches what it covers: plugins/korg/bin/, the
-# tests themselves, or this gate (this script, ci.yml, .korg.yml).
+# tests themselves, scripts/lint-text, or this gate (this script, ci.yml, .korg.yml).
 #
 # Usage:   scripts/test [<base-ref>]
 #          With a base: the files changed between it and HEAD (CI). Without: the uncommitted diff
@@ -13,7 +13,7 @@ else
   changed=$(git diff --name-only HEAD; git ls-files --others --exclude-standard)
 fi
 
-if grep -qE '^(plugins/korg/bin/|tests/|scripts/test$|\.github/workflows/ci\.yml$|\.korg\.yml$)' <<<"$changed"; then
+if grep -qE '^(plugins/korg/bin/|tests/|scripts/(test|lint-text)$|\.github/workflows/ci\.yml$|\.korg\.yml$)' <<<"$changed"; then
   exec python3 -m pytest tests -q
 fi
-echo "no change to plugins/korg/bin/, tests/ or the test gate: pytest skipped"
+echo "no change to plugins/korg/bin/, tests/, scripts/lint-text or the test gate: pytest skipped"
