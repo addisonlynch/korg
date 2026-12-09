@@ -135,7 +135,9 @@ Bail when any of these holds, with a comment naming each that holds, and exit 0:
   to find, or alternatives ("X, or Y") with no word on which applies. A question is not open when
   the ticket says what to do for every answer you could find.
 - **An owner decision.** Satisfying it would spend money, or change something the repo or the
-  ticket says the owner decides, and the ticket does not decide it.
+  ticket says the owner decides, and the ticket does not decide it. Needing data the run does not
+  hold, production data included, is not one when the project's rules give the run a read-only
+  path to it: use that path.
 - **A hazard** (`--ci-implement` only, when `planning.hazards` is set). It does something that
   file forbids an unattended run, whatever the ticket says.
 
