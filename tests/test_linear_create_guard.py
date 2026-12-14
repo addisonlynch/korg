@@ -40,3 +40,16 @@ def test_unparseable_input_is_blocked(tmp_path: Path) -> None:
 
 def test_an_update_passes_without_the_footer(tmp_path: Path) -> None:
     assert _guard(tmp_path, "mcp__linear__save_issue", {"id": "ABC-12", "state": "Done"}) == 0
+
+
+def test_a_footer_with_trailing_whitespace_or_crlf_passes(tmp_path: Path) -> None:
+    desc = f"## What\r\nx\r\n{FOOTER}  \r\n"
+    assert _guard(tmp_path, "mcp__linear__save_issue", {"team": "ABC", "title": "t", "description": desc}) == 0
+
+
+def test_the_block_message_does_not_print_the_footer(tmp_path: Path) -> None:
+    payload = json.dumps({"tool_name": "mcp__linear__save_issue", "tool_input": {"team": "ABC", "title": "t"}})
+    result = run("linear-create-guard", [], stub_dir(tmp_path), stdin=payload)
+    assert result.returncode == 2
+    assert "/korg:roadmap" in result.stderr
+    assert FOOTER not in result.stderr

@@ -8,12 +8,12 @@ FOOTER='*Filed through /korg:roadmap.*'
 
 ok=$(jq -r --arg f "$FOOTER" '
   (.tool_input.id // "") != ""
-  or ((.tool_input.description // "") | split("\n") | map(rtrimstr("\r") | select(test("\\S"))) | last == $f)
+  or ((.tool_input.description // "") | split("\n") | map(gsub("^\\s+|\\s+$"; "") | select(. != "")) | last == $f)
 ') || ok=""
 [ "$ok" = true ] && exit 0
 
 cat >&2 <<EOF
-BLOCKED: an agent creates a Linear issue only through /korg:roadmap § Create the work item.
-The description's last line must be exactly: $FOOTER
+BLOCKED: an agent creates a Linear issue only through /korg:roadmap. Run it, or follow its
+§ Create the work item, which writes the description's filer line and footer.
 EOF
 exit 2
