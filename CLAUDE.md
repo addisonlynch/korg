@@ -19,7 +19,10 @@ directory on `GITHUB_PATH`.
    definition and on the step that acts on it, not in a document the agent read earlier.
 3. **Enforce with evidence in CI, not guards on tool calls.** No hook that infers intent from
    command text, and no side-channel state (marker files in `/tmp`) to authorize exceptions.
-   Policy that cannot be checked from evidence stays an instruction.
+   Policy that cannot be checked from evidence stays an instruction. The exception is a guard
+   that reads a structured field of the call, never command text, where the policy has no CI
+   to run in: `linear-create-guard` blocks a Linear MCP create that lacks /korg:roadmap's
+   footer, because ticket filing happens in sessions, not PRs.
 4. **Trust what can be proven.** Decide trust from facts the platform guarantees (a same-repo
    branch was pushed by someone with write access), not from heuristics (who a PR's author is).
 5. **Agents hold only the job's scoped token.** An agent may push its own branch and comment on
