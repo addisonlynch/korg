@@ -1,6 +1,6 @@
 ---
 name: roadmap
-description: Capture a feature idea or queue a task for the autonomous agent runner as a Linear issue. Use when the user says "add this to the roadmap", "roadmap idea", "future feature", "queue this", "do this tonight", "save this for later", "put this in the backlog", or invokes /korg:roadmap. Pass --auto to scope and mark as agent-ready.
+description: Capture a feature idea or queue a task for the autonomous agent runner as a Linear issue. Use when the user says "add this to the roadmap", "roadmap idea", "future feature", "queue this", "do this tonight", "save this for later", "put this in the backlog", or invokes /korg:roadmap. Pass --auto (-a) to scope and mark as agent-ready, --file (-f) to file without a review step.
 ---
 
 # Roadmap
@@ -13,9 +13,12 @@ unset, stop: the project has not configured korg's planning layer. Relative path
 **`--auto`** (`-a`): scope and queue for the autonomous agent runner: full context grilling, and
 the item is marked `agent-ready`. Without the flag, quick capture only.
 
+**`--file`** (`-f`): with `--auto`, skip the Step 5 confirmation and create the work item from the
+draft. Steps 2 to 4 still apply. Quick capture has no confirmation, so alone it changes nothing.
+
 ## Step 1: Get the description (both paths)
 
-Use the argument if provided (the text after `--auto` on the auto path). If none, ask:
+Use the argument if provided (the text after any flags). If none, ask:
 
 - quick capture: "What's the idea?"
 - `--auto`: "What do you want the agent to work on?"
@@ -93,7 +96,7 @@ say. Refuse a task the file forbids (with no person present, file it for the own
 ```
 
 Show the draft and ask: "Does this look right, or anything to change?" On confirmation (or with
-no person present, at once), create the work item with the draft as the description.
+`--file` or no person present, at once), create the work item with the draft as the description.
 
 ---
 
