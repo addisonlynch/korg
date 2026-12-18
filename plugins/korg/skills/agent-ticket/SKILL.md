@@ -115,31 +115,11 @@ instead of the gates below:
    state at `In Progress` and exit non-zero.
 5. No branch, worktree or PR. Exit 0 once `Done` is set.
 
-### Criteria-present gate
+### Criteria and decision gates
 
-If the ticket will produce a code change, it must have an **Acceptance criteria** (or **Done when**) section with
-checkable conditions. Without one, bail with a comment that the ticket needs that section before
-an agent can work it, and exit 0. Planning, research, epic and idea tickets are exempt when their
-content clearly means no code change; when that is ambiguous, require criteria. A criterion
-checked only after deploy is the owner's to check: the ticket still needs one the run can check,
-and the post-deploy one is never a reason to bail.
-
-### Decision gate
-
-Whether a finished diff would *satisfy* the criteria is advisory: implement and let
-`pr-review`'s fitness reviewer judge. Whether the ticket leaves you something to decide is a gate.
-Bail when any of these holds, with a comment naming each that holds, and exit 0:
-
-- **No clear change.** The ticket does not say what to change.
-- **An open question.** The fix depends on something the ticket leaves open: a cause it asks you
-  to find, or alternatives ("X, or Y") with no word on which applies. A question is not open when
-  the ticket says what to do for every answer you could find.
-- **An owner decision.** Satisfying it would spend money, or change something the repo or the
-  ticket says the owner decides, and the ticket does not decide it. Needing data the run does not
-  hold, production data included, is not one when the project's rules give the run a read-only
-  path to it: use that path.
-- **A hazard** (`--ci-implement` only, when `planning.hazards` is set). It does something that
-  file forbids an unattended run, whatever the ticket says.
+Apply [`reference/ticket-gate.md`](reference/ticket-gate.md); its hazard condition applies in
+`--ci-implement` only. When it fails, bail with a comment naming what is missing and each condition
+that holds, and exit 0.
 
 Bail the same way in `--ci-implement` when satisfying the ticket requires editing
 `.github/workflows/`: the app token cannot push workflow files, so the run would fail at the final

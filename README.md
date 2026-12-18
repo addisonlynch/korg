@@ -125,7 +125,7 @@ frontmatter and fills `consumed_by` with the parent ticket.
 | `/korg:verify` | Lint and the scoped tests |
 | `/korg:deslop` | Three-agent adversarial review of the diff, then the worthwhile fixes |
 | `/korg:test-review` | Test-quality review of the tests the diff touched |
-| `/korg:roadmap` | Capture an idea as a Linear issue, or `--auto` to scope and queue it for the agent runner |
+| `/korg:roadmap` | Capture an idea as a Linear issue, `--auto` to scope and queue it for the agent runner, or `--auto ABC-N` to make an existing ticket ready and print its route as JSON |
 | `/korg:to-prd` | Write a PRD from the conversation, with its test seams, and a parent issue for it |
 | `/korg:to-tickets` | Break a PRD, parent issue or conversation into vertical-slice tickets with blocked-by links, after you approve the breakdown |
 | `/korg:open-pr` | `/korg:commit`, then open the PR with a structured description and request review |
