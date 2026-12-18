@@ -24,7 +24,8 @@ Optional keys, each skipping its part when unset:
 
 Parse `$ARGUMENTS`:
 - `--quick` (`-q`): passed through to `/korg:commit` (skips deslop, test-review, security; ignored in CI)
-- `--auto` (`-a`): skip the human confirmation checkpoint; open the PR immediately after push
+- `--confirm` (`-c`): show the drafted title and description and wait for confirmation before
+  opening. Without it the PR opens immediately after push
 - `--fix-ci`: after the PR opens, poll CI and fix failures (max 3 iterations); no short form
 
 ## Phase 1: Commit
@@ -125,7 +126,7 @@ also counts. With no matched type, leave the section out.
 Screenshots do not go here and never satisfy a type: the `pr-review` bot checks only execution
 evidence, and fails the `agent-review` check when a matched type's subsection is missing.
 
-## Phase 3: Checkpoint (skip if `--auto`)
+## Phase 3: Checkpoint (only with `--confirm`)
 
 Show the drafted title and description. Wait for explicit confirmation before opening.
 
@@ -161,7 +162,7 @@ If the output does not list `needs-review`, say so and stop. Report the PR URL e
 ## Stop rules
 
 - Never push to the default branch, `main`, or `master`.
-- Never open a PR without explicit confirmation (unless `--auto`).
+- With `--confirm`, never open a PR without explicit confirmation.
 - Never open a PR against a base other than the default branch.
 - Never leave a PR without `needs-review`.
 - Never auto-merge.

@@ -1,6 +1,6 @@
 ---
 name: agent-ticket
-description: Work ONE specific Linear ticket - implement it (or, for a parent ticket, each of its children in order) and open a review-ready PR via /korg:open-pr --auto, then stop (--implement, or --ci-implement in CI); or run one review fix round on a PR (--ci-respond). The caller supplies the ticket to implement; this skill does not pick. Use when the user invokes /korg:agent-ticket or asks an agent to work a specific ticket end to end.
+description: Work ONE specific Linear ticket - implement it (or, for a parent ticket, each of its children in order) and open a review-ready PR via /korg:open-pr, then stop (--implement, or --ci-implement in CI); or run one review fix round on a PR (--ci-respond). The caller supplies the ticket to implement; this skill does not pick. Use when the user invokes /korg:agent-ticket or asks an agent to work a specific ticket end to end.
 ---
 
 # Agent Ticket
@@ -198,7 +198,7 @@ branch if pushed), and exit non-zero. Never open a partial PR.
 
 ## Step 4: open the PR and request review
 
-Run `/korg:open-pr --auto`, with no other flags. Never `--quick`: no human reviews the diff before
+Run `/korg:open-pr`, with no other flags. Never `--quick`: no human reviews the diff before
 commit, so deslop, test-review and security must run. If a gate inside it fails and a couple of
 attempts do not fix it, take the Step 3 bail. If its output does not list `needs-review`, bail
 (leave the PR open) and exit non-zero.
@@ -217,7 +217,7 @@ One stateless fix round, triggered by a human `@claude` or a red `agent-review` 
 
 - Never push to the default branch, merge, `git push --force`, or commit with `--no-verify`.
 - One ticket per run, or one parent's children through the epic route.
-- During implement, push only through `/korg:open-pr --auto`; the exceptions are the
+- During implement, push only through `/korg:open-pr`; the exceptions are the
   `--ci-implement` bail's `WIP — bailed` commit and, in epic mode, each child's `/korg:commit`.
 - A failure before Step 2 accepts the ticket (setup, auth, a transient environment) exits
   non-zero without touching Linear, so a re-dispatch can retry.
