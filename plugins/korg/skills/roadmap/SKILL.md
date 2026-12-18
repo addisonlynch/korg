@@ -1,6 +1,6 @@
 ---
 name: roadmap
-description: Capture a feature idea or queue a task for the autonomous agent runner as a Linear issue. Use when the user says "add this to the roadmap", "roadmap idea", "future feature", "queue this", "do this tonight", "save this for later", "put this in the backlog", or invokes /korg:roadmap. Pass --auto (-a) to scope and mark as agent-ready, --file (-f) to file without a review step.
+description: Capture a feature idea or queue a task for the autonomous agent runner as a Linear issue. Use when the user says "add this to the roadmap", "roadmap idea", "future feature", "queue this", "do this tonight", "save this for later", "put this in the backlog", or invokes /korg:roadmap. Pass --auto (-a) to scope and mark as agent-ready, --file (-f) to file without a review step. --auto with an existing ticket's id makes that ticket ready and returns its route.
 ---
 
 # Roadmap
@@ -11,7 +11,8 @@ unset, stop: the project has not configured korg's planning layer. Relative path
 `.claude/rules/` says, and address teams, labels and states by name.
 
 **`--auto`** (`-a`): scope and queue for the autonomous agent runner: full context grilling, and
-the item is marked `agent-ready`. Without the flag, quick capture only.
+the item is marked `agent-ready`. Without the flag, quick capture only. Given one existing ticket's
+id (`--auto <TEAM>-N`), it makes that ticket ready instead, and never queues it.
 
 **`--file`** (`-f`): with `--auto`, skip the Step 5 confirmation and create the work item from the
 draft. Steps 2 to 4 still apply. Quick capture has no confirmation, so alone it changes nothing.
@@ -37,6 +38,9 @@ the description = the full captured text.
 ---
 
 ## Agent-ready (`--auto`)
+
+When the argument is one existing ticket's id and nothing else (`--auto <TEAM>-N`), follow
+[`reference/existing-ticket.md`](reference/existing-ticket.md) instead of the rest of this skill.
 
 The agent works autonomously with no way to ask questions mid-run, so the ticket has to carry
 everything it needs.
