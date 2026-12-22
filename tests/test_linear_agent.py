@@ -277,7 +277,10 @@ def test_failed_build_goes_to_the_owner_and_the_planner(tmp_path, db, project):
 def test_running_builds_count_as_open_prs(tmp_path, db, project):
     heads = [{"headRefName": f"agent/ABC-{n}"} for n in (1, 2)] + [{"headRefName": "agent/not-ours"}]
     write_executable(tmp_path / "stubs/gh", f"#!/bin/sh\necho '{json.dumps(heads)}'\n")
-    db.execute("insert into builders values ('ABC-1', 'opus', 'a', null), ('ABC-2', 'opus', 'b', null)")
+    db.execute("insert into builders values ('ABC-2', 'opus', 'b', null)")
+    queue(db, "s1", "ABC-1", "build")
+    db.execute("update jobs set status = 'done'")
+    db.execute("insert into runs values (1, 'ABC-1', 'build', 'opus', 'a', 0, 0, 'In Review', 0)")
     for n in (2, 3, 4):
         queue(db, f"s{n}", f"ABC-{n}", "build")
     claimed(db)

@@ -182,7 +182,9 @@ class Runner:
         heads = self.pr_heads[1]
         if heads is None:
             return None
-        ours = {row["ticket"] for row in self.sql("select ticket from builders")}
+        # runs too: it has the builds from before there was a builders table.
+        built = self.sql("select ticket from builders union select ticket from runs where phase = 'build'")
+        ours = {row["ticket"] for row in built}
         return {ticket for ticket in ours if f"agent/{ticket}" in heads} | self.building()
 
     def building(self):
