@@ -37,12 +37,12 @@ goes to `Needs Human`, as does any failed build, `model:fable` tickets included.
 **A parent.** A ticket with open children is not built itself. In `Ready`, it moves its `Backlog` children to `Ready`,
 and each gets its own PR, in blocked-by order. The parent stays in `In Progress` until all of them are closed, then the
 planner checks the parent's own criteria and moves it to `Done` or `Needs Human`. When no child can move without the
-owner, the parent's thread says why and the parent is assigned to the owner. To do a child yourself, move it to
-`In Progress` before the parent starts, or say so in the parent's thread. A child the agent must refuse goes to
-`Needs Human` at its own turn. Either way, the children it does not block are still built. Moving the parent to `Ready`
-again, or asking for a build, takes up the children left in `Backlog`. A stop request in its thread stops them too.
-Asked for one PR, it builds all the children in a single run instead, which takes at most four open children, none of
-them in `Ready` or `In Progress`.
+owner, the parent goes to `Needs Human` too, its thread says why, and it goes on by itself once a child can move. To do
+a child yourself, move it to `In Progress` before the parent starts, or say so in the parent's thread. A child the agent
+must refuse goes to `Needs Human` at its own turn. Either way, the children it does not block are still built. Moving
+the parent to `Ready` again, or asking for a build, takes up the children left in `Backlog`. A stop request in its
+thread stops them too. Asked for one PR, it builds all the children in a single run instead, which takes at most four
+open children, none of them in `Ready` or `In Progress`.
 
 A build may use 4 GB of memory, its worktree setup included, and a message 2 GB; above that, the kernel kills one of its
 processes. A run is killed after three hours. A worktree goes after a day without a run, unless it holds unpublished

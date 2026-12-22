@@ -114,9 +114,6 @@ class Linear(FakeLinear):
     def remove_label(self, issue, name):
         self.call()
 
-    def assign(self, issue, user):
-        self.call()
-
     def post_activity(self, sid, content, ephemeral=False):
         self.call()
         self.said.append((sid, content["body"]))
@@ -332,6 +329,10 @@ class World:
                     return
         raise Broken("it never came to rest")
 
+    def waits_for_work(self, child, held):
+        waits = runner.blockers(child)
+        return child["state"]["name"] == "Ready" and all(runner.under_way(b) and b["identifier"] not in held for b in waits)
+
     def check(self):
         with closing(receiver.connect(self.path)) as db:
             held = {}
@@ -347,11 +348,13 @@ class World:
             if t["state"] == "Ready":
                 require(waits and not runner.dead(waits), f"{ticket} is stuck in Ready")
             if ticket in held:
-                require(t["state"] in runner.WORKING, f"{ticket} is held in {t['state']}")
+                require(t["state"] in (*runner.WORKING, "Needs Human"), f"{ticket} is held in {t['state']}")
                 require(runner.open_children(issue), f"{ticket} is stuck in {t['state']}")
-                underway = [child for child in runner.open_children(issue) if child["state"]["name"] in runner.WORKING]
+                children = [FakeLinear.issue(self.linear, child["identifier"]) for child in runner.open_children(issue)]
+                underway = [child for child in children if child["state"]["name"] in runner.WORKING or self.waits_for_work(child, held)]
                 said = [body for sid, body in self.linear.said if sid in held[ticket] and "Nothing here can start" in body]
                 require(underway or said or self.linear.refuses, f"{ticket} waits for its children without saying why")
+                require(t["state"] != "Needs Human" or not underway, f"{ticket} is in Needs Human while a child is under way")
             elif t["state"] in runner.WORKING:
                 require(ticket in self.linear.owners, f"{ticket} was left in {t['state']}")
 

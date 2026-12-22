@@ -143,6 +143,10 @@ def blockers(issue):
     return [link for link in links if link["state"]["type"] != "completed" and link["identifier"] not in children]
 
 
+def under_way(issue):
+    return issue["state"]["type"] == "started" and issue["state"]["name"] != "Needs Human"
+
+
 def dead(waits):
     return [blocker for blocker in waits if blocker["state"]["type"] in GONE]
 
@@ -248,34 +252,58 @@ class Runner:
     def follow_up(self, session):
         """A ticket the service has, with no job: a parent whose children are being built, or one a failed call left."""
         ticket = session["ticket"]
-        if self.active(ticket) or not self.session(session["id"])["prior_state"]:  # its job may have ended since pick() read it
+        # Read in this order: its job may have ended since pick() read it, and that clears prior_state.
+        if self.active(ticket) or not (prior := self.session(session["id"])["prior_state"]):
             return
         issue = self.linear.issue(ticket)
-        if issue["state"]["name"] not in WORKING:
-            if issue["state"]["name"] != "Ready":
+        state, parent = issue["state"]["name"], issue["children"]["nodes"]
+        if state not in WORKING and not (parent and state == prior == "Needs Human"):
+            if state != "Ready":
                 self.release(ticket)  # the owner took it
-        elif not issue["children"]["nodes"]:
+            return
+        if not parent:
             self.settle(session, "Needs Human")
             self.say(session["id"], "error", "I lost track of this ticket. Reply to try again.")
-        elif not (children := open_children(issue)):
+            return
+        children = open_children(issue)
+        note = self.why_stuck(children) if children else None
+        if {state == "Needs Human", prior == "Needs Human"} != {note is not None}:
+            self.mark_stuck(ticket, state, note is not None)
+        if not children:
             self.queue(session["id"], "start", check=True)
-        elif (note := self.why_stuck(children)) != self.notes.get(ticket):
+        elif note != self.notes.get(ticket):
             if note:
-                if not self.notes.get(ticket):
-                    self.linear.assign(issue, self.owner)
                 self.linear.post_activity(session["id"], {"type": "thought", "body": note})
             self.notes[ticket] = note
+
+    def mark_stuck(self, ticket, seen, stuck):
+        """Give a parent to the owner, still held, or take it back once a child can move."""
+        with self.moves:
+            issue = self.linear.issue(ticket)
+            if issue["state"]["name"] != seen or not self.held(ticket):
+                return
+            # This order, so that a call that fails in between is not taken for the owner's move.
+            mark = "update sessions set prior_state = ? where ticket = ? and prior_state is not null"
+            if stuck:
+                self.sql(mark, "Needs Human", ticket)
+                self.route(issue, "Needs Human")
+            else:
+                self.linear.move(issue, "In Progress")
+                self.sql(mark, "Ready", ticket)
 
     def why_stuck(self, children):
         """Why none of them can move without the owner, or None when one can."""
         reasons = []
         for child in children:
             ticket, state = child["identifier"], child["state"]["name"]
-            if self.active(ticket) or child["state"]["type"] == "started" and state != "Needs Human":
+            if self.active(ticket) or under_way(child):
                 return None
             if state != "Ready":
                 reasons.append(f"{ticket} is in {state}")
             elif waits := blockers(self.linear.issue(ticket)):
+                # A parent the service has may itself be waiting for this ticket.
+                if all(under_way(b) and (self.active(b["identifier"]) or not self.held(b["identifier"])) for b in waits):
+                    return None
                 reasons.append(f"{ticket} waits for {', '.join(b['identifier'] for b in waits)}")
             else:
                 return None
@@ -314,7 +342,7 @@ class Runner:
         with self.moves:
             issue = self.linear.issue(ticket)
             state, waits = issue["state"]["name"], blockers(issue)
-            taken = state in WORKING and self.sql("select 1 from sessions where ticket = ? and prior_state is not null", ticket)
+            taken = state in WORKING and self.held(ticket)
             if taken and (not ready or job["id"] in self.interrupted):
                 if state == "In Review":
                     self.linear.move(issue, "In Progress")
@@ -339,6 +367,9 @@ class Runner:
             self.sql("update sessions set prior_state = ? where id = ?", state, sid)
             self.linear.move(issue, "In Progress")
             return issue
+
+    def held(self, ticket):
+        return self.sql("select prior_state from sessions where ticket = ? and prior_state is not null", ticket)
 
     def release(self, ticket):
         self.sql("update sessions set prior_state = null where ticket = ?", ticket)
@@ -561,10 +592,11 @@ class Runner:
         with self.moves:
             issue = self.linear.issue(ticket)
             state = issue["state"]["name"]
-            held = self.sql("select prior_state from sessions where ticket = ? and prior_state is not null", ticket)
-            if state == "Ready" or held and state in WORKING:
-                prior = held[0]["prior_state"] if held else "Ready"
-                gone = "Ready" in (state, prior) or prior not in self.linear.states
+            held = self.held(ticket)
+            prior = held[0]["prior_state"] if held else "Ready"
+            stuck = state == prior == "Needs Human"
+            if state == "Ready" or stuck or held and state in WORKING:
+                gone = stuck or "Ready" in (state, prior) or prior not in self.linear.states
                 self.linear.move(issue, "Backlog" if gone else prior)
             self.release(ticket)
 

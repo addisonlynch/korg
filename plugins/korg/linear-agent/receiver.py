@@ -18,7 +18,8 @@ log = logging.getLogger("linear-agent")
 MAX_BUILDS = 2
 MAX_CHATS = 1  # no higher: two messages in one thread would resume the same session at once
 
-# sessions.id is Linear's agent session id. prior_state is set while the service has the ticket: its state from before.
+# sessions.id is Linear's agent session id. prior_state is set while the service has the ticket: its state from before,
+# or Needs Human while it is a parent that cannot go on without the owner.
 SCHEMA = """
 create table if not exists sessions (
     id text primary key,
@@ -235,16 +236,12 @@ class Linear:
         return self.graphql("query($id: String!) { comment(id: $id) { body user { id } } }", id=comment_id)["comment"]
 
     def move(self, issue, state, assignee=None):
+        fields = {"stateId": self.states[state]}
         if assignee:
-            self.assign(issue, assignee, stateId=self.states[state])
-        else:
-            self.update(issue, stateId=self.states[state])
-
-    def assign(self, issue, user, **fields):
-        """Linear tells the user only when the assignee changes."""
-        if (issue["assignee"] or {}).get("id") == user:
-            self.update(issue, assigneeId=None)
-        self.update(issue, assigneeId=user, **fields)
+            fields["assigneeId"] = assignee
+            if (issue["assignee"] or {}).get("id") == assignee:  # Linear tells them only when the assignee changes
+                self.update(issue, assigneeId=None)
+        self.update(issue, **fields)
 
     def update(self, issue, **fields):
         self.graphql(
