@@ -24,7 +24,7 @@ From the project's main checkout, which is its working directory:
   the same as its app in Linear), `planning.hazards` and `commands.worktree_setup`.
 - `.env`: `LINEAR_WEBHOOK_SECRET`, `LINEAR_CLIENT_ID` and `LINEAR_CLIENT_SECRET`, from the app's page in Linear. It reads
   no other line of that file.
-- `.mcp.json`, committed: the project's MCP servers, Linear's among them. Its sessions get no others.
+- `.mcp.json`: the project's MCP servers, Linear's among them. Its sessions get no others.
 
 In Linear it moves a ticket to `In Progress`, `In Review`, `Todo`, `Needs Human`, `Needs Shaping` or `Done`, so the team
 needs all six.

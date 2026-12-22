@@ -9,6 +9,7 @@ import contextlib
 import json
 import logging
 import os
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -308,7 +309,7 @@ class Runner:
             "--append-system-prompt", rules(),
             # The account's own MCP servers are left out: their Linear login would write as the owner. Its settings stay, since
             # deny rules there (a merge, a push to main) hold even with permissions skipped.
-            "--strict-mcp-config", "--mcp-config", ".mcp.json", "--plugin-dir", str(PLUGIN),
+            "--strict-mcp-config", "--mcp-config", str(ROOT / ".mcp.json"), "--plugin-dir", str(PLUGIN),
             "--disallowedTools", "ArtifactComments,ArtifactData",
         ]  # fmt: skip
         started = time.time()
@@ -402,7 +403,7 @@ class Runner:
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     # -l succeeds for a right to any account; `sudo -n true` tests only root.
-    if subprocess.run(["sudo", "-n", "-l"], capture_output=True).returncode == 0:
+    if shutil.which("sudo") and subprocess.run(["sudo", "-n", "-l"], capture_output=True).returncode == 0:
         raise SystemExit("sudo works here, so a session could use it; run this from its unit")
     if missing := [key for key in ("linear.team", "linear.agent") if not config(key)]:
         raise SystemExit(f"{ROOT / '.korg.yml'} has no {', '.join(missing)}")

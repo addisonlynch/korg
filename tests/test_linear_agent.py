@@ -72,6 +72,14 @@ def jobs(db):
     return [tuple(row) for row in db.execute("select kind, status from jobs order by id")]
 
 
+def test_start_needs_no_sudo_binary_but_a_team_and_a_name(tmp_path, monkeypatch):
+    (tmp_path / "bash").symlink_to(shutil.which("bash"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    with pytest.raises(SystemExit, match="has no linear.team, linear.agent"):
+        runner.main()
+
+
 def test_signature():
     good = "88aab3ede8d3adf94d26ab90d3bafd4a2083070c3bcce9c014ee04a443847c0b"
     assert receiver.signed("secret", b"hello", good)
@@ -163,6 +171,7 @@ def test_delegated_ticket_is_planned_then_built(tmp_path, db, project):
     prompt = plan[plan.index("--append-system-prompt") + 1]
     assert "docs/hazards.md" in prompt and "You are Robin." in prompt
     assert plan[plan.index("--plugin-dir") + 1] == str(BIN.parent)
+    assert plan[plan.index("--mcp-config") + 1] == str(project / ".mcp.json")
     assert (tmp_path / "setup-ran").exists()
 
 
