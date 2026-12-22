@@ -15,7 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 log = logging.getLogger("linear-agent")
 
-MAX_RUNNING = 2
+MAX_BUILDS = 2
+MAX_CHATS = 1  # no higher: two messages in one thread would resume the same session at once
 MAX_OPEN_PRS = 3
 
 # sessions.id is Linear's agent session id. prior_state is the ticket's state before a build moved it, put back on a stop.
@@ -36,6 +37,13 @@ create table if not exists jobs (
     status text not null default 'queued' check (status in ('queued', 'running', 'done', 'cancelled')),
     payload text not null,
     created_at real not null
+);
+-- report is the builder's last reply, or why its last build ended without one.
+create table if not exists builders (
+    ticket text primary key,
+    model text not null,
+    claude_session_id text not null,
+    report text
 );
 create table if not exists runs (
     job_id integer not null references jobs (id),
@@ -115,21 +123,26 @@ def receive(db, event, owner):
 
 
 def claim(db, open_prs):
-    """Mark the next job running and return it, or None. Stops skip the caps, since they free a slot."""
+    """Mark the next job running and return it, or None. Stops skip the caps, since they free a slot. open_prs holds the
+    tickets that have a PR open or may be opening one; None when that is unknown, and builds wait."""
     db.execute("begin immediate")
     with db:
+        running = "select count(*) from jobs where status = 'running' and kind"
+        other = "select 1 from jobs o join sessions t on t.id = o.session_id where t.ticket = s.ticket and o.id != j.id and"
         job = db.execute("select id from jobs where status = 'queued' and kind = 'stop' order by id").fetchone()
-        if job is None:
-            running = db.execute("select count(*) from jobs where status = 'running' and kind != 'stop'").fetchone()[0]
-            if running >= MAX_RUNNING:
-                return None
+        if job is None and db.execute(f"{running} in ('start', 'reply')").fetchone()[0] < MAX_CHATS:
             job = db.execute(
-                # One run per ticket, since its threads share a worktree. A build already begun is not a new PR.
-                "select j.id from jobs j join sessions s on s.id = session_id where status = 'queued' and (kind != 'build'"
-                " or ? or exists (select 1 from runs where ticket = s.ticket and phase = 'build')) and not exists (select 1"
-                " from jobs o join sessions t on t.id = o.session_id where t.ticket = s.ticket and o.status = 'running')"
-                " order by kind = 'build', j.id",
-                (open_prs < MAX_OPEN_PRS,),
+                "select j.id from jobs j join sessions s on s.id = session_id where status = 'queued' and kind != 'build'"
+                f" and not exists ({other} o.status = 'running' and o.kind = 'stop') order by j.id"
+            ).fetchone()
+        building = db.execute(f"{running} = 'build'").fetchone()[0]
+        if job is None and open_prs is not None and building < MAX_BUILDS:
+            job = db.execute(
+                # A build waits for its ticket's messages, which may change it. The cap is for new PRs only.
+                "select j.id from jobs j join sessions s on s.id = session_id where status = 'queued' and kind = 'build'"
+                f" and (? or s.ticket in (select value from json_each(?))) and not exists ({other} (o.status ="
+                " 'running' or o.status = 'queued' and o.kind != 'build')) order by j.id",
+                (len(open_prs) < MAX_OPEN_PRS, json.dumps(list(open_prs))),
             ).fetchone()
         if job is None:
             return None
