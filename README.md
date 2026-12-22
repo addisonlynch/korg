@@ -41,7 +41,8 @@ commands:
   test_one: '"{root}/.venv/bin/python" -m pytest {test} -q'
   # Optional. Lint-fix one file after every Write/Edit. `{file}` is the absolute path, shell-quoted.
   format_file: "ruff format {file}"
-  # Optional. Run by agent-ticket inside each new local worktree; `{root}` as in test_one.
+  # Optional. Run by agent-ticket inside each new local worktree; `{root}` as in test_one. The
+  # Linear agent runs it before every turn, so it must be safe to repeat.
   worktree_setup: 'ln -sf "{root}/.env" .env && uv sync --locked'
 
 rules:
@@ -54,6 +55,7 @@ rules:
 linear:
   team: ENG       # team key, addressed by name
   workspace: acme # urlKey, for ticket links
+  agent: Robin    # Optional. The Linear agent's name (docs/linear-agent.md)
   owner: Ada      # Linear user name; escalated tickets, and ones roadmap files with no person present, are assigned to them
 planning:
   # Every label on the team and when to apply it. The project owns it; korg never edits it.
@@ -113,6 +115,9 @@ The review layer runs in CI as reusable workflows: see [docs/callers.md](docs/ca
 the caller each project adds, its inputs and secrets, and the required-check names. The
 `needs-review` label requests a review, `no-auto-review` opts a PR out, and the bot publishes its
 verdict as the `agent-review` check.
+
+The Linear agent, a service that works tickets from their Linear threads, runs outside CI: see
+[docs/linear-agent.md](docs/linear-agent.md).
 
 `/korg:to-prd` opens each PRD with `question` / `decision` / `verdict` / `consumed_by`
 frontmatter and fills `consumed_by` with the parent ticket.
