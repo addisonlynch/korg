@@ -94,6 +94,12 @@ class TestPublishReviewCheck:
         result, _, _ = self._run(tmp_path, ["open", "77", "abc123"], gh_exit=1)
         assert result.returncode == 1
 
+    def test_close_on_a_local_run_needs_no_environment(self, tmp_path: Path) -> None:
+        stubs = stub_dir(tmp_path, {"gh": TOKEN_RECORDING_GH_STUB})
+        result = run("publish-review-check", ["close", "success", "Title"], stubs, {})
+        assert result.returncode == 0, result.stderr
+        assert not (stubs / "seen_token").exists()
+
     def test_close_prefers_the_job_token_over_the_ambient_app_token(self, tmp_path: Path) -> None:
         """The agent sandbox refuses a `GH_TOKEN=…` command prefix, so the reviewer calls
         close bare and the script swaps in CI_STATUS_GH_TOKEN itself — the ambient App

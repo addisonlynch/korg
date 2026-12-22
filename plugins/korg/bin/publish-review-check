@@ -4,8 +4,9 @@
 # Usage:   publish-review-check open  <pr-number> <head-sha>
 #          publish-review-check close <success|failure> <title> [summary]
 # Env:     GH_TOKEN or CI_STATUS_GH_TOKEN, GITHUB_REPOSITORY — required (the token needs
-#          `checks: write`); CHECK_RUN_ID — the run `close` completes (unset = local run,
-#          nothing to close, exit 0); GITHUB_OUTPUT — `check_run_id` appended on open
+#          `checks: write`); CHECK_RUN_ID — the run `close` completes (unset = local run:
+#          nothing to close, nothing else required, exit 0); GITHUB_OUTPUT —
+#          `check_run_id` appended on open
 # Exit:    0 the API call succeeded (or close had no check to close); 1 otherwise.
 #
 # `open` creates the run in_progress on the head SHA before the reviewer starts; `close`
@@ -16,6 +17,11 @@
 set -euo pipefail
 
 cmd="${1:?usage: publish-review-check open|close ...}"
+# Before the checks below: a local run has none of what they require.
+if [ "$cmd" = close ] && [ -z "${CHECK_RUN_ID:-}" ]; then
+  echo "no CHECK_RUN_ID in the environment (local run) — nothing to close"
+  exit 0
+fi
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 GH_TOKEN="${CI_STATUS_GH_TOKEN:-${GH_TOKEN:-}}"
 export GH_TOKEN
@@ -38,11 +44,7 @@ case "$cmd" in
     conclusion="${2:?usage: publish-review-check close <success|failure> <title> [summary]}"
     title="${3:?title is required}"
     summary="${4:-}"
-    id="${CHECK_RUN_ID:-}"
-    if [ -z "$id" ]; then
-      echo "no CHECK_RUN_ID in the environment (local run) — nothing to close"
-      exit 0
-    fi
+    id="$CHECK_RUN_ID"
     case "$conclusion" in
       success|failure) ;;
       *) echo "::error::invalid conclusion '$conclusion' (want success|failure)"; exit 1 ;;
