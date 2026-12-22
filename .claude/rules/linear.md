@@ -51,7 +51,8 @@ The Linear GitHub integration is **not** connected for this repo, so nothing mov
 ticket on a git event.
 
 - The human who opens or merges the PR moves the ticket to **In Review** and **Done**. No skill
-  or workflow writes those two transitions.
+  or workflow writes those two transitions. The exception is a ticket the Linear agent
+  (`docs/linear-agent.md`) works, in a project that runs one: the service moves it.
 - An autonomous path handing work to a human sets **Needs Human** and assigns the owner in one
   `save_issue` call: the assignment is what notifies them.
 - Humans own everything else: re-queueing, Needs Shaping, Ready to Merge, Canceled, and the
