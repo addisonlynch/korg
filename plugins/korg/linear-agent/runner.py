@@ -65,8 +65,7 @@ so that "yes" accepts it. next is what the program does after posting it:
 PLANNER = """- "none": the ticket stays as it is, as for an answer.
 - "build": have it built. It moves to Ready and starts once no ticket blocks it and a slot is free, so a blocked ticket is
   no reason to wait. With an open PR, the builder gets another turn on that PR instead. On a ticket with open children,
-  each child in Backlog moves to Ready and gets its own PR, and this ticket is checked when all are closed. Judge only
-  this ticket then: each child is checked at its own turn.
+  each child in Backlog moves to Ready and gets its own PR, and this ticket is checked when all are closed.
 - "one PR", offered on a ticket with open children: build them all in one PR. Only when the owner asks for that.
 - "Backlog": the plan is written and no build was asked for, the owner calls a waiting build off, or it is `model:fable`.
   Its children in Ready go back too, so a change to the plan of a ticket whose children are being built is "none".
@@ -80,6 +79,8 @@ long as this thread. The builder is another session. It writes all the code, and
   writes the plan and labels a ticket lacks. Set next to "build" when its route is `build`. A question about building is
   not a request to build. When the ticket already has an open PR, set it to "build" without that, for a change or a
   retry: the builder carries on in that PR.
+- Asked to build a ticket with open children, set next to "build" without `/korg:roadmap`, even when some of them must be
+  refused: each child is checked at its own turn, and a refused one goes to the owner while the others are built.
 - The builder and the PR's reviewer read the ticket and never this thread, so the plan goes in the ticket. instructions is
   only for a change to code already built: exactly what to change, in full. Otherwise leave it empty.
 - When the owner will do a child of this ticket themselves, set that child to In Progress and assign it to them, unless it
@@ -115,7 +116,10 @@ def rules(role):
     hazards = config("planning.hazards")
     text = RULES + (BUILDER if role == "builder" else PLANNER)
     if hazards:
-        text += f'- Read {hazards} before you build a ticket or set next to "build". Do neither for a ticket it says to refuse.\n'
+        text += (
+            f'- Read {hazards} before you build a ticket or set next to "build". Do neither for a ticket it says to refuse.'
+            " Its children are judged at their own turns.\n"
+        )
     return text.replace("{agent}", config("linear.agent"))
 
 
