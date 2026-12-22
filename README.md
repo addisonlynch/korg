@@ -42,7 +42,7 @@ commands:
   # Optional. Lint-fix one file after every Write/Edit. `{file}` is the absolute path, shell-quoted.
   format_file: "ruff format {file}"
   # Optional. Run by agent-ticket inside each new local worktree; `{root}` as in test_one. The
-  # Linear agent runs it before every turn, so it must be safe to repeat.
+  # Linear agent runs it before every build, so it must be safe to repeat.
   worktree_setup: 'ln -sf "{root}/.env" .env && uv sync --locked'
 
 rules:
