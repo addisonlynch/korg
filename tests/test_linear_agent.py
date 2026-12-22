@@ -66,7 +66,7 @@ class FakeLinear:
     states = dict.fromkeys(["Backlog", "Ready", "In Progress", "In Review", "Needs Human", "Done", "Canceled"])
 
     def __init__(self, labels=(), description="## Done when\n\nIt works."):
-        self.tickets, self.said, self.moves = {}, [], []
+        self.tickets, self.said, self.moves, self.assigned = {}, [], [], []
         self.add("ABC-1", labels=set(labels), description=description)
 
     def add(self, ticket, state="Backlog", children=(), blocked_by=(), **fields):
@@ -98,6 +98,9 @@ class FakeLinear:
         self.tickets[ticket]["state"] = state
         self.moves.append((ticket, state, assignee))
 
+    def assign(self, issue, user):
+        self.assigned.append((issue["identifier"], user))
+
     def remove_label(self, issue, name):
         self.tickets[issue["identifier"]]["labels"].discard(name)
 
@@ -128,6 +131,16 @@ def test_signature():
     good = "88aab3ede8d3adf94d26ab90d3bafd4a2083070c3bcce9c014ee04a443847c0b"
     assert receiver.signed("secret", b"hello", good)
     assert not receiver.signed("secret", b"hello!", good)
+
+
+@pytest.mark.parametrize("now, sent", [(OWNER, [None, OWNER]), ("someone", [OWNER])])
+def test_owner_who_has_the_ticket_already_is_assigned_it_anew(monkeypatch, now, sent):
+    linear, inputs = receiver.Linear("id", "secret"), []
+    linear.states = {"Needs Human": "s1"}
+    monkeypatch.setattr(linear, "graphql", lambda query, id, input: inputs.append(input))
+    linear.move({"id": "i1", "assignee": {"id": now}}, "Needs Human", OWNER)
+    assert [i["assigneeId"] for i in inputs] == sent
+    assert inputs[-1]["stateId"] == "s1"
 
 
 def test_only_the_owner_is_heard_and_once(db):
@@ -349,6 +362,18 @@ def test_parent_is_built_child_by_child_then_checked(tmp_path, db, project):
     assert states() == ["Done", "Done", "Done"]
 
 
+def test_child_the_owner_keeps_is_left_alone(tmp_path, db, project):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"] |= {"state": "Ready", "children": ["ABC-2", "ABC-3"]}
+    linear.add("ABC-2")
+    linear.add("ABC-3", "In Progress")
+    agent = service(tmp_path, linear)
+    agent.pick()
+    assert work_next(agent, db) == "start"
+    assert [t["state"] for t in linear.tickets.values()] == ["In Progress", "Ready", "In Progress"]
+    assert linear.said[-1] == ("thought", "Building these children, each in its own PR once nothing blocks it: ABC-2.")
+
+
 def test_child_is_queued_once_when_linears_answer_is_lost(tmp_path, db, project, monkeypatch):
     linear = FakeLinear()
     linear.tickets["ABC-1"] |= {"state": "Ready", "children": ["ABC-2"]}
@@ -383,6 +408,7 @@ def test_parent_says_why_nothing_moves_and_stop_takes_its_children_back(tmp_path
     agent.pick()
     held = ("thought", "Nothing here can start: ABC-2 is in Needs Human; ABC-3 waits for ABC-2.")
     assert linear.said.count(held) == 1
+    assert linear.assigned == [("ABC-1", OWNER)]
     receiver.receive(db, event(sid="thread-ABC-1", action="prompted", signal="stop"), OWNER)
     assert work_next(agent, db) == "stop"
     assert [t["state"] for t in linear.tickets.values()] == ["Backlog", "Needs Human", "Backlog"]

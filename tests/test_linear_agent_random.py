@@ -114,6 +114,9 @@ class Linear(FakeLinear):
     def remove_label(self, issue, name):
         self.call()
 
+    def assign(self, issue, user):
+        self.call()
+
     def post_activity(self, sid, content, ephemeral=False):
         self.call()
         self.said.append((sid, content["body"]))

@@ -65,7 +65,8 @@ so that "yes" accepts it. next is what the program does after posting it:
 PLANNER = """- "none": the ticket stays as it is, as for an answer.
 - "build": have it built. It moves to Ready and starts once no ticket blocks it and a slot is free, so a blocked ticket is
   no reason to wait. With an open PR, the builder gets another turn on that PR instead. On a ticket with open children,
-  each child moves to Ready and gets its own PR, and this ticket is checked when all are closed.
+  each child in Backlog moves to Ready and gets its own PR, and this ticket is checked when all are closed. Judge only
+  this ticket then: each child is checked at its own turn.
 - "one PR", offered on a ticket with open children: build them all in one PR. Only when the owner asks for that.
 - "Backlog": the plan is written and no build was asked for, the owner calls a waiting build off, or it is `model:fable`.
   Its children in Ready go back too, so a change to the plan of a ticket whose children are being built is "none".
@@ -81,6 +82,8 @@ long as this thread. The builder is another session. It writes all the code, and
   retry: the builder carries on in that PR.
 - The builder and the PR's reviewer read the ticket and never this thread, so the plan goes in the ticket. instructions is
   only for a change to code already built: exactly what to change, in full. Otherwise leave it empty.
+- When the owner will do a child of this ticket themselves, set that child to In Progress and assign it to them, unless it
+  is being built. No other state or assignee is yours to set.
 - When the owner settles the design, write it into the description as its `## Brief`.
 - When the owner accepts a split, the pieces that leave this ticket become tickets before you narrow it, whatever a skill
   says about creating none: search for each one first, file the missing ones through `/korg:roadmap` with all that was
@@ -258,6 +261,8 @@ class Runner:
             self.queue(session["id"], "start", check=True)
         elif (note := self.why_stuck(children)) != self.notes.get(ticket):
             if note:
+                if not self.notes.get(ticket):
+                    self.linear.assign(issue, self.owner)
                 self.linear.post_activity(session["id"], {"type": "thought", "body": note})
             self.notes[ticket] = note
 
@@ -355,12 +360,13 @@ class Runner:
         return [child for child in children if child["identifier"].startswith(team)]
 
     def hand_out(self, session, issue):
-        children = self.ours(open_children(issue))
+        children = [child for child in self.ours(open_children(issue)) if child["state"]["name"] in ("Backlog", "Ready")]
         for child in children:
             persist(self.shift, child["identifier"], "Backlog", "Ready")
         self.notes.pop(session["ticket"], None)
-        names = ", ".join(child["identifier"] for child in children)
-        self.say(session["id"], "thought", f"Building its open children, each in its own PR once nothing blocks it: {names}.")
+        if children:
+            names = ", ".join(child["identifier"] for child in children)
+            self.say(session["id"], "thought", f"Building these children, each in its own PR once nothing blocks it: {names}.")
 
     def shift(self, ticket, before, after):
         """Move a ticket only out of `before`: a retry must not move one that has gone on, or that the owner took."""

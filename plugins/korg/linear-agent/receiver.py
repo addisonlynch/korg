@@ -159,7 +159,7 @@ def call(url, body, headers):
         raise
 
 
-ISSUE = """id identifier priority description state { name type } delegate { id }
+ISSUE = """id identifier priority description state { name type } assignee { id } delegate { id }
   labels(first: 20) { nodes { id name } }
   children(first: 50) { nodes { identifier state { name type } } }
   inverseRelations(first: 50) { nodes { type issue { identifier state { name type } } } }"""
@@ -235,9 +235,18 @@ class Linear:
         return self.graphql("query($id: String!) { comment(id: $id) { body user { id } } }", id=comment_id)["comment"]
 
     def move(self, issue, state, assignee=None):
-        fields = {"stateId": self.states[state]}
         if assignee:
-            fields["assigneeId"] = assignee
+            self.assign(issue, assignee, stateId=self.states[state])
+        else:
+            self.update(issue, stateId=self.states[state])
+
+    def assign(self, issue, user, **fields):
+        """Linear tells the user only when the assignee changes."""
+        if (issue["assignee"] or {}).get("id") == user:
+            self.update(issue, assigneeId=None)
+        self.update(issue, assigneeId=user, **fields)
+
+    def update(self, issue, **fields):
         self.graphql(
             "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }",
             id=issue["id"],
