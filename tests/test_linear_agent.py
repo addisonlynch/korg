@@ -253,6 +253,20 @@ def test_delegated_ticket_is_planned_then_built(tmp_path, db, project):
         assert option(run, "--mcp-config") == str(project / ".mcp.json")
 
 
+@pytest.mark.parametrize(("own_commit", "built_on"), [(False, "the blocker's merge"), (True, "the ticket's own")])
+def test_build_starts_from_the_latest_main_unless_the_branch_has_commits(tmp_path, db, project, own_commit, built_on):
+    agent = service(tmp_path, FakeLinear(["agent-ready"]))
+    answer(tmp_path, ("Planned.", "build", ""), ("PR is open.", "In Review", ""))
+    receiver.receive(db, event(), OWNER)
+    work_next(agent, db)
+    if own_commit:
+        commit(agent.worktree("ABC-1"), "the ticket's own")
+    commit(tmp_path / "origin", "the blocker's merge")
+    agent.pick()
+    assert work_next(agent, db) == "build"
+    assert runner.git("log", "-1", "--format=%s", cwd=agent.worktree("ABC-1")) == built_on
+
+
 def test_ready_ticket_with_no_plan_is_planned_first(tmp_path, db, project):
     linear = FakeLinear(description="Make it blue.")
     linear.tickets["ABC-1"]["state"] = "Ready"
