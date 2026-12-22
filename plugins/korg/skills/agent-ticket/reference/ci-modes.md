@@ -27,7 +27,8 @@ enforces the cap and escalates. A respond round never writes Linear.
 `**Implementation notes**` comment, and CI status. A human comment scopes the round when it says
 something specific; otherwise (and always on loop rounds) address every actionable review comment:
 an explicit "change X to Y", "this is wrong" or "missing Y", or a `pr-review` `[blocker]`/`[fix
-here]`. Skip `[nit]` and `consider`/`might want to` prose: only blocking severities gate the check.
+here]`. Skip `[nit]`, `[late]` and `consider`/`might want to` prose: only blocking severities
+gate the check.
 A merge conflict or a red check is a normal fix (merge the default branch and resolve; or `gh run
 view <run-id> --log-failed` and fix), **except** the `agent-review` check and the
 `review / claude-review` job. `agent-review` is red by design when the verdict has findings, and

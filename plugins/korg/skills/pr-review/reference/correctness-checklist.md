@@ -50,8 +50,9 @@ Apply the project's comment rules (in `CLAUDE.md` or `.claude/rules/`) to every 
 branch added, changed, or deleted. Also check untouched comments next to changed lines: that is
 how comments go stale.
 
-A comment that is false of the code, or a still-true comment deleted from code the branch did
-not otherwise touch, is a correctness finding. Everything else is `[nit]`.
+A comment that is false or misleading about the code, or a still-true comment deleted from code
+the branch did not otherwise touch, is a correctness finding. Wording that only reads awkwardly
+is `[nit]`.
 
 ## Security
 

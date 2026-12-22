@@ -43,9 +43,12 @@ note at the top that inline posting failed.
      was already filed as its own ticket (its `<team>-N` is inline), and the fix round fixes
      in-scope findings in place while leaving `[follow-up]`s alone, never treating them as
      lower-priority fixes deferred.
-   - `[nit]`: verified minor finding beyond a linter's reach (naming, ordering, a lost
-     diagnostic string). Whitespace, quotes, import order, and anything a linter handles stay
-     out of findings entirely.
+   - `[nit]`: an optional preference (naming, ordering, wording): if the author ignores it,
+     nothing is broken, lost or false. A small defect or a misleading name or comment is
+     `[fix here]`. Whitespace, quotes, import order, and anything a linter handles stay out of
+     findings entirely.
+   - `[late]`: a real finding on code unchanged since the prior round, posted without gating
+     (`reference/round-memory.md`).
 3. If the same class of issue appears more than 3 times, flag the first 2–3 inline and note
    "similar issues at <files/lines>" in the summary. Total inline comments should rarely exceed ~15.
 4. Never skip a finding or downgrade it to `[nit]` because confirming it needs code outside the
@@ -143,8 +146,8 @@ note at the top that inline posting failed.
    `needs-review` or push a commit), never hand-greened. Clean means you posted **no `[blocker]`
    and no `[fix here]`** findings, **no CI check was failing** when you read it in step 5, the
    evidence-presence check found nothing missing, **and** the provenance check found no bypass
-   admission; `[nit]` and `[follow-up]` still count as clean. Severity is assigned when you
-   write the finding, and only blocking severities gate.
+   admission; `[nit]`, `[late]` and `[follow-up]` still count as clean. Severity is assigned
+   when you write the finding, and only blocking severities gate.
    A **failing** CI check, an `unreadable` CI read (step 5), missing evidence, and an admitted
    gate bypass (the provenance check) each force the failure verdict, whatever the diff looks
    like.
@@ -169,8 +172,8 @@ note at the top that inline posting failed.
    provenance lines when they exist. These are the same facts as the review summary's header,
    so the check is readable without opening the review, including why a summary-only gate
    failed it. On agent PRs a failure verdict mechanically triggers the capped fix loop (3
-   rounds, then escalation), so label severities deliberately: a `[fix here]` you would not
-   spend a fix round on should have been a `[nit]`.
+   rounds, then escalation), so label severities deliberately: every `[fix here]` costs a
+   fix round, and a preference is a `[nit]`.
 
    `gh pr checks` is the sole **CI** signal for this verdict: settle the CI leg from that
    output alone, leaving test execution to CI (findings, evidence, and provenance gate the
