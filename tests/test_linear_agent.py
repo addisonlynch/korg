@@ -39,8 +39,8 @@ print(json.dumps({"structured_output": json.loads(answers[0]), "total_cost_usd":
 SYSTEMD_RUN_STUB = """#!/usr/bin/env python3
 import os, sys
 memory = next(a for a in sys.argv if a.startswith("MemoryMax=")).split("=")[1]
-command = sys.argv[sys.argv.index("claude"):]
-os.execvpe("claude", command, os.environ | {"MEMORY": memory})
+command = sys.argv[sys.argv.index("--") + 1:]
+os.execvpe(command[0], command, os.environ | {"MEMORY": memory})
 """
 
 
@@ -52,22 +52,54 @@ def event(sid="s1", ticket="ABC-1", action="created", sender=OWNER, body=None, s
     return out
 
 
-class FakeLinear:
-    token = "token"
+TYPES = {"Backlog": "backlog", "Ready": "unstarted", "Done": "completed", "Canceled": "canceled"}
 
-    def __init__(self, labels=()):
-        self.state, self.labels, self.said, self.moves = "Backlog", set(labels), [], []
+
+def in_state(name):
+    return {"name": name, "type": TYPES.get(name, "started")}
+
+
+class FakeLinear:
+    """Tickets, by their ids: a state, labels, children and blockers. ABC-1 is there from the start."""
+
+    token = "token"
+    states = dict.fromkeys(["Backlog", "Ready", "In Progress", "In Review", "Needs Human", "Done", "Canceled"])
+
+    def __init__(self, labels=(), description="## Done when\n\nIt works."):
+        self.tickets, self.said, self.moves = {}, [], []
+        self.add("ABC-1", labels=set(labels), description=description)
+
+    def add(self, ticket, state="Backlog", children=(), blocked_by=(), **fields):
+        self.tickets[ticket] = {"state": state, "children": children, "blocked_by": blocked_by, "labels": set(), "priority": 0, "description": "## Done when\n\nIt works."} | fields  # fmt: skip
+
+    @property
+    def state(self):
+        return self.tickets["ABC-1"]["state"]
 
     def issue(self, ticket):
-        labels = [{"id": name, "name": name} for name in self.labels]
-        return {"state": {"name": self.state}, "delegate": {"id": APP}, "labels": {"nodes": labels}}
+        t = self.tickets[ticket]
+        near = {other: {"identifier": other, "state": in_state(self.tickets[other]["state"])} for other in (*t["children"], *t["blocked_by"])}
+        return {
+            "id": ticket, "identifier": ticket, "priority": t["priority"], "description": t["description"],
+            "state": in_state(t["state"]), "delegate": {"id": APP},
+            "labels": {"nodes": [{"id": name, "name": name} for name in t["labels"]]},
+            "children": {"nodes": [near[child] for child in t["children"]]},
+            "inverseRelations": {"nodes": [{"type": "blocks", "issue": near[blocker]} for blocker in t["blocked_by"]]},
+        }  # fmt: skip
 
-    def move(self, ticket, state, assignee=None):
-        self.state = state
-        self.moves.append((state, assignee))
+    def ready(self, team):
+        return [self.issue(ticket) for ticket, t in self.tickets.items() if t["state"] == "Ready"]
+
+    def open_thread(self, ticket):
+        return f"thread-{ticket}"
+
+    def move(self, issue, state, assignee=None):
+        ticket = issue["identifier"]
+        self.tickets[ticket]["state"] = state
+        self.moves.append((ticket, state, assignee))
 
     def remove_label(self, issue, name):
-        self.labels.discard(name)
+        self.tickets[issue["identifier"]]["labels"].discard(name)
 
     def post_activity(self, sid, content, ephemeral=False):
         self.said.append((content["type"], content["body"]))
@@ -114,11 +146,11 @@ def test_stop_cancels_what_waits(db):
 
 def queue(db, sid, ticket, kind):
     db.execute("insert or ignore into sessions values (?, ?, null, null, 0, 0)", (sid, ticket))
-    db.execute("insert into jobs (session_id, kind, payload, created_at) values (?, ?, '{}', 0)", (sid, kind))
+    db.execute("insert into jobs (session_id, kind, payload, created_at) values (?, ?, ?, 0)", (sid, kind, '{"since": "Backlog", "instructions": ""}'))
 
 
-def claimed(db, open_prs=()):
-    job = receiver.claim(db, open_prs)
+def claimed(db):
+    job = receiver.claim(db)
     return job and (job["session_id"], job["kind"])
 
 
@@ -143,15 +175,6 @@ def test_a_message_joins_a_running_build_and_goes_before_a_waiting_one(db):
     assert claimed(db) is None
 
 
-def test_open_pr_cap_holds_back_only_a_new_build(db):
-    queue(db, "s1", "ABC-1", "build")
-    queue(db, "s2", "ABC-2", "build")
-    assert claimed(db, None) is None
-    assert claimed(db, {"ABC-2", "ABC-8", "ABC-9"}) == ("s2", "build")
-    assert claimed(db, {"ABC-2", "ABC-8", "ABC-9"}) is None
-    assert claimed(db, {"ABC-2", "ABC-8"}) == ("s1", "build")
-
-
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     """A cloned project, with a stub `claude` on PATH and an empty home."""
@@ -160,6 +183,7 @@ def project(tmp_path, monkeypatch):
     (tmp_path / "home").mkdir()
     write_executable(stubs / "claude", CLAUDE_STUB)
     write_executable(stubs / "systemd-run", SYSTEMD_RUN_STUB)
+    write_executable(stubs / "gh", "#!/bin/sh\necho '[]'\n")
     write_executable(stubs / "systemctl", '#!/bin/sh\necho "$@" >> "$STUB_DIR/systemctl_argv"\n')
     for name, value in {"STUB_DIR": stubs, "GH_TOKEN": "read", "HOME": tmp_path / "home", "PATH": f"{stubs}:{runner.os.environ['PATH']}"}.items():
         monkeypatch.setenv(name, str(value))
@@ -168,7 +192,7 @@ def project(tmp_path, monkeypatch):
         monkeypatch.setenv(f"GIT_{role}_EMAIL", "t@example.com")
     subprocess.run(["git", "init", "-q", "-b", "main", origin], check=True)
     (origin / ".korg.yml").write_text(
-        "commands:\n  worktree_setup: 'touch \"{root}/../setup-ran\"'\n"
+        "commands:\n  worktree_setup: 'echo $MEMORY > \"{root}/../setup-ran\"'\n"
         "linear:\n  team: ABC\n  agent: Robin\nplanning:\n  hazards: docs/hazards.md\n"
     )
     subprocess.run(["git", "add", "-A"], cwd=origin, check=True)
@@ -183,7 +207,7 @@ def service(tmp_path, linear):
 
 
 def work_next(service, db):
-    job = receiver.claim(db, open_prs=())
+    job = receiver.claim(db)
     service.work(job)
     return job["kind"]
 
@@ -204,16 +228,17 @@ def option(run, name):
 def test_delegated_ticket_is_planned_then_built(tmp_path, db, project):
     linear = FakeLinear(["agent-ready"])
     agent = service(tmp_path, linear)
-    answer(tmp_path, ("Planned.", "build", "Keep the old name."), ("PR is open.", "In Review", ""))
+    answer(tmp_path, ("Planned.", "build", ""), ("PR is open.", "In Review", ""))
     receiver.receive(db, event(), OWNER)
 
     assert work_next(agent, db) == "start"
-    assert "agent-ready" not in linear.labels
     assert not (tmp_path / "setup-ran").exists()
+    agent.pick()
     assert work_next(agent, db) == "build"
-    assert (tmp_path / "setup-ran").exists()
+    assert "agent-ready" not in linear.tickets["ABC-1"]["labels"]
+    assert (tmp_path / "setup-ran").read_text() == "4G\n"
 
-    assert linear.moves == [("In Progress", None), ("In Review", None)]
+    assert linear.moves == [("ABC-1", state, None) for state in ("Ready", "In Progress", "In Review")]
     assert [body for kind, body in linear.said if kind == "response"] == ["Planned.", "PR is open."]
     plan, build = runs(tmp_path)
     assert (option(plan, "--model"), plan["token"], plan["memory"]) == ("sonnet", "read", "2G")
@@ -221,7 +246,6 @@ def test_delegated_ticket_is_planned_then_built(tmp_path, db, project):
     assert "Skill(korg:agent-ticket)" in option(plan, "--disallowedTools")
     assert "Skill" not in option(build, "--disallowedTools")
     assert option(plan, "--session-id") != option(build, "--session-id")
-    assert option(build, "-p").endswith("Keep the old name.")
     for run in (plan, build):
         prompt = option(run, "--append-system-prompt")
         assert "docs/hazards.md" in prompt and "You are Robin." in prompt
@@ -229,12 +253,163 @@ def test_delegated_ticket_is_planned_then_built(tmp_path, db, project):
         assert option(run, "--mcp-config") == str(project / ".mcp.json")
 
 
+def test_ready_ticket_with_no_plan_is_planned_first(tmp_path, db, project):
+    linear = FakeLinear(description="Make it blue.")
+    linear.tickets["ABC-1"]["state"] = "Ready"
+    agent = service(tmp_path, linear)
+    answer(tmp_path, ("Planned.", "build", "Mind the header."), ("PR is open.", "In Review", ""))
+    agent.pick()
+    assert work_next(agent, db) == "start"
+    assert work_next(agent, db) == "build"
+    plan, build = runs(tmp_path)
+    assert "has no plan yet" in option(plan, "-p")
+    assert "Mind the header." not in option(build, "-p")
+    assert linear.moves == [("ABC-1", "In Progress", None), ("ABC-1", "In Review", None)]
+
+
+def test_blocked_ticket_waits_and_one_with_a_canceled_blocker_goes_to_the_owner(tmp_path, db, project):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"] |= {"state": "Ready", "blocked_by": ["ABC-2"]}
+    linear.add("ABC-2")
+    agent = service(tmp_path, linear)
+    agent.pick()
+    assert jobs(db) == []
+    linear.tickets["ABC-2"]["state"] = "Canceled"
+    agent.pick()
+    work_next(agent, db)
+    assert linear.state == "Needs Human"
+    assert "blocked by ABC-2, which was canceled" in linear.said[-1][1]
+
+
+def test_change_to_an_open_pr_goes_to_the_builder_at_once(tmp_path, db, project):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"]["state"] = "In Review"
+    write_executable(tmp_path / "stubs/gh", "#!/bin/sh\necho '[{\"number\": 5}]'\n")
+    agent = service(tmp_path, linear)
+    answer(tmp_path, ("On it.", "build", "Make it red."), ("Changed.", "In Review", ""))
+    receiver.receive(db, event(action="prompted", body="make it red"), OWNER)
+    work_next(agent, db)
+    assert work_next(agent, db) == "build"
+    assert option(runs(tmp_path)[1], "-p").endswith("Make it red.")
+    assert [state for _, state, _ in linear.moves] == ["In Progress", "In Review"]
+
+
+def test_change_is_not_built_once_its_ticket_is_merged(tmp_path, db, project):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"]["state"] = "Done"
+    agent = service(tmp_path, linear)
+    db.execute("insert into sessions values ('s1', 'ABC-1', null, null, 0, 0)")
+    agent.queue("s1", "build", since="In Review", instructions="Make it red.")
+    work_next(agent, db)
+    assert linear.moves == []
+    assert linear.said == [("thought", "The ticket was moved to Done, so I built nothing. Make it red.")]
+
+
+def test_answer_does_not_reopen_a_ticket_canceled_meanwhile(tmp_path, db, project, monkeypatch):
+    linear = FakeLinear()
+    agent = service(tmp_path, linear)
+
+    def run(*_):
+        linear.tickets["ABC-1"]["state"] = "Canceled"
+        return {"reply": "Planned.", "next": "build", "instructions": ""}
+
+    monkeypatch.setattr(agent, "run", run)
+    receiver.receive(db, event(), OWNER)
+    work_next(agent, db)
+    assert linear.moves == []
+    assert linear.said[-1] == ("thought", "The ticket was moved to Canceled while I answered, so I left it there.")
+
+
+def test_parent_is_built_child_by_child_then_checked(tmp_path, db, project):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"] |= {"state": "Ready", "children": ["ABC-2", "ABC-3", "ABC-4"]}
+    linear.add("ABC-2")
+    linear.add("ABC-3", blocked_by=["ABC-2"])
+    linear.add("ABC-4", "Done")
+    agent = service(tmp_path, linear)
+    built = ("PR is open.", "In Review", "")
+    answer(tmp_path, built, built, ("All there.", "Done", ""))
+
+    def states():
+        return [linear.tickets[f"ABC-{n}"]["state"] for n in (1, 2, 3)]
+
+    agent.pick()
+    assert work_next(agent, db) == "start"
+    assert states() == ["In Progress", "Ready", "Ready"]
+    for child in ("ABC-2", "ABC-3"):
+        agent.pick()
+        assert work_next(agent, db) == "build"
+        assert linear.moves[-1] == (child, "In Review", None)
+        agent.pick()
+        assert claimed(db) is None  # the next waits for the merge
+        linear.tickets[child]["state"] = "Done"
+    agent.pick()
+    assert work_next(agent, db) == "start"
+    assert "Every child of this ticket is closed" in option(runs(tmp_path)[-1], "-p")
+    assert states() == ["Done", "Done", "Done"]
+
+
+def test_child_is_queued_once_when_linears_answer_is_lost(tmp_path, db, project, monkeypatch):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"] |= {"state": "Ready", "children": ["ABC-2"]}
+    linear.add("ABC-2")
+    agent = service(tmp_path, linear)
+    agent.pick()
+    move = linear.move
+
+    def lost(issue, state, assignee=None):
+        move(issue, state, assignee)
+        if issue["identifier"] == "ABC-2":
+            raise OSError("no answer")
+
+    def meanwhile(_):  # its build starts before the retry
+        linear.tickets["ABC-2"]["state"] = "In Progress"
+
+    monkeypatch.setattr(linear, "move", lost)
+    monkeypatch.setattr(runner.time, "sleep", meanwhile)
+    work_next(agent, db)
+    assert linear.moves == [("ABC-1", "In Progress", None), ("ABC-2", "Ready", None)]
+
+
+def test_parent_says_why_nothing_moves_and_stop_takes_its_children_back(tmp_path, db, project):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"] |= {"state": "Ready", "children": ["ABC-2", "ABC-3"]}
+    linear.add("ABC-2", "Needs Human")
+    linear.add("ABC-3", blocked_by=["ABC-2"])
+    agent = service(tmp_path, linear)
+    agent.pick()
+    work_next(agent, db)
+    agent.pick()
+    agent.pick()
+    held = ("thought", "Nothing here can start: ABC-2 is in Needs Human; ABC-3 waits for ABC-2.")
+    assert linear.said.count(held) == 1
+    receiver.receive(db, event(sid="thread-ABC-1", action="prompted", signal="stop"), OWNER)
+    assert work_next(agent, db) == "stop"
+    assert [t["state"] for t in linear.tickets.values()] == ["Backlog", "Needs Human", "Backlog"]
+
+
+def test_stop_on_a_parent_ends_the_build_of_a_canceled_child(tmp_path, db, project, monkeypatch):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"]["children"] = ["ABC-2", "ABC-3"]
+    linear.add("ABC-2", "Done")
+    linear.add("ABC-3", "Canceled")
+    agent = service(tmp_path, linear)
+    queue(db, "s1", "ABC-1", "stop")
+    db.execute("insert into sessions values ('s3', 'ABC-3', null, null, 0, 0)")
+    agent.queue("s3", "build", ready=True)
+    order, halt = [], agent.halt_ticket
+    monkeypatch.setattr(agent, "halt_ticket", lambda ticket: (order.append(ticket), halt(ticket)))
+    assert work_next(agent, db) == "stop"
+    assert jobs(db) == [("stop", "done"), ("build", "cancelled")]
+    assert order == ["ABC-1", "ABC-3", "ABC-2"]  # the one being built does not wait for the rest
+
+
 def test_builder_session_lasts_until_its_model_changes(tmp_path, db, project):
     linear = FakeLinear(["model:haiku"])
     agent = service(tmp_path, linear)
     answer(tmp_path, *[("Built.", "In Review", "")] * 3)
     for labels in ({"model:haiku"}, set(), {"model:opus"}):
-        linear.labels = labels
+        linear.tickets["ABC-1"]["labels"] = labels
         queue(db, "s1", "ABC-1", "build")
         work_next(agent, db)
     first, again, new = runs(tmp_path)
@@ -248,7 +423,7 @@ def test_fable_ticket_is_not_built(tmp_path, db, project):
     queue(db, "s1", "ABC-1", "build")
     work_next(service(tmp_path, linear), db)
     assert linear.said[-1][0] == "error" and "model:fable" in linear.said[-1][1]
-    assert linear.moves == []
+    assert linear.state == "Needs Human"
     assert not (tmp_path / "stubs/runs").exists()
 
 
@@ -267,25 +442,19 @@ def test_failed_build_goes_to_the_owner_and_the_planner(tmp_path, db, project):
     queue(db, "s1", "ABC-1", "build")
     (tmp_path / "stubs/answers").write_text("")
     work_next(agent, db)
-    assert linear.moves == [("In Progress", None), ("Needs Human", OWNER)]
+    assert linear.moves == [("ABC-1", "In Progress", None), ("ABC-1", "Needs Human", OWNER)]
     answer(tmp_path, ("It failed.", "none", ""))
     receiver.receive(db, event(action="prompted", body="what happened?"), OWNER)
     work_next(agent, db)
     assert "ended without an answer" in option(runs(tmp_path)[-1], "-p")
 
 
-def test_running_builds_count_as_open_prs(tmp_path, db, project):
-    heads = [{"headRefName": f"agent/ABC-{n}"} for n in (1, 2)] + [{"headRefName": "agent/not-ours"}]
-    write_executable(tmp_path / "stubs/gh", f"#!/bin/sh\necho '{json.dumps(heads)}'\n")
-    db.execute("insert into builders values ('ABC-2', 'opus', 'b', null)")
-    queue(db, "s1", "ABC-1", "build")
-    db.execute("update jobs set status = 'done'")
-    db.execute("insert into runs values (1, 'ABC-1', 'build', 'opus', 'a', 0, 0, 'In Review', 0)")
-    for n in (2, 3, 4):
-        queue(db, f"s{n}", f"ABC-{n}", "build")
-    claimed(db)
-    claimed(db)
-    assert service(tmp_path, FakeLinear()).open_prs() == {"ABC-1", "ABC-2", "ABC-3"}
+def test_ready_tickets_start_by_priority(tmp_path, db, project):
+    linear = FakeLinear()
+    for n, priority in {2: 4, 3: 0, 4: 1}.items():
+        linear.add(f"ABC-{n}", "Ready", priority=priority)
+    service(tmp_path, linear).pick()
+    assert [claimed(db) for _ in range(3)] == [("thread-ABC-4", "build"), ("thread-ABC-2", "build"), None]
 
 
 def test_message_after_a_restart_does_not_drop_the_build(tmp_path, db, project):
@@ -308,7 +477,7 @@ def test_message_after_a_restart_does_not_drop_the_build(tmp_path, db, project):
 
 def test_failed_setup_is_left_to_the_builder(tmp_path, db, project):
     config = project / ".korg.yml"
-    config.write_text(config.read_text().replace("'touch", "'echo bad lockfile >&2; exit 1; touch"))
+    config.write_text(config.read_text().replace("'echo", "'echo bad lockfile >&2; exit 1; echo"))
     linear = FakeLinear()
     answer(tmp_path, ("PR is open.", "In Review", ""))
     queue(db, "s1", "ABC-1", "build")
@@ -319,6 +488,7 @@ def test_failed_setup_is_left_to_the_builder(tmp_path, db, project):
 
 def test_another_teams_ticket_is_refused(tmp_path, db, project):
     linear = FakeLinear()
+    linear.add("XYZ-1")
     receiver.receive(db, event(ticket="XYZ-1"), OWNER)
     work_next(service(tmp_path, linear), db)
     assert linear.said[-1][0] == "error" and "another team" in linear.said[-1][1]
@@ -340,7 +510,7 @@ def test_message_during_a_build_is_answered_and_stop_ends_the_build(tmp_path, db
     agent = service(tmp_path, linear)
     (tmp_path / "stubs/hang").touch()
     queue(db, "s1", "ABC-1", "build")
-    build = threading.Thread(target=agent.work, args=(receiver.claim(db, open_prs=()),), daemon=True)
+    build = threading.Thread(target=agent.work, args=(receiver.claim(db),), daemon=True)
     build.start()
     deadline = time.time() + 20
     while not (tmp_path / "stubs/runs").exists() and time.time() < deadline:

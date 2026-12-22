@@ -1,7 +1,7 @@
-# The Linear agent: tickets worked from their threads
+# The Linear agent
 
-A service that takes Linear's agent-session webhooks and works each ticket in headless Claude sessions, in the ticket's
-own worktree. One copy runs per project, on a machine that holds the project's checkout.
+A service that builds the tickets in `Ready` and answers messages in their threads, in headless Claude sessions, each in
+the ticket's own worktree. One copy runs per project, on a machine that holds the project's checkout.
 
 A ticket has two kinds of session, each resumed for every later turn:
 
@@ -13,19 +13,37 @@ A ticket has two kinds of session, each resumed for every later turn:
 The service is two files:
 
 - `plugins/korg/linear-agent/receiver.py` checks each webhook's signature and sender, and queues it in SQLite. Only the account
-  in `LINEAR_AGENT_OWNER_ID` can start, answer or stop a session.
-- `plugins/korg/linear-agent/runner.py` works the queue and posts each reply in the ticket's thread.
+  in `LINEAR_AGENT_OWNER_ID` can message or stop a session.
+- `plugins/korg/linear-agent/runner.py` reads `Ready`, runs the jobs and posts each reply in the ticket's thread.
 
 | In Linear | The agent |
 |---|---|
-| Mention it, with any message | Decides what the message wants: an answer, a plan with `/korg:roadmap --auto`, or a build to a PR with `/korg:agent-ticket` |
-| Delegate the ticket | Plans it, then builds it |
-| Reply in the thread | Answers, during a build too. A change to built code goes to the builder as its next turn |
-| Send a stop request | Ends the thread's runs; the next message resumes the planner |
+| Move a ticket to `Ready` | Builds it to a PR with `/korg:agent-ticket`, planning it first when it has no "Done when" |
+| Mention it, with any message | Decides what the message wants: an answer, a plan with `/korg:roadmap --auto`, or a build, which moves the ticket to `Ready` |
+| Delegate the ticket | Plans it, then moves it to `Ready` |
+| Reply in the thread | Answers, during a build too. A change to an open PR goes to the builder as its next turn |
+| Send a stop request | Ends the ticket's runs. A ticket that came from `Ready` goes to `Backlog` |
 
-Two builds and one message run at once. A build that would open a new PR also waits while three tickets have an open PR or
-a running build. A build may use 4 GB of memory and a message 2 GB; above that, the kernel kills one of its processes. A
-run is killed after three hours. A worktree goes after a day without a message, unless it holds unpublished work.
+## The queue
+
+`Ready` in Linear is the queue, read once a minute. A ticket there waits until every ticket that blocks it is completed
+and a slot is free, the highest priority first. Two builds and one message run at once. Whoever can move a ticket in the
+team can start a build this way.
+
+A build moves its ticket to `In Progress`, then to `In Review`, `Needs Human` or `Done`. If you move the ticket during a
+build, it stays where you put it, but the build runs on: only a stop request ends it. A ticket blocked by a canceled one
+goes to `Needs Human`, as does any failed build, `model:fable` tickets included.
+
+**A parent.** A ticket with open children is not built itself. In `Ready`, it moves its `Backlog` children to `Ready`,
+and each gets its own PR, in blocked-by order. The parent stays in `In Progress` until all of them are closed, then the
+planner checks the parent's own criteria and moves it to `Done` or `Needs Human`. When no child can move without the
+owner, the parent's thread says why. Moving it to `Ready` again, or asking for a build, takes up the children left in
+`Backlog`. A stop request in its thread stops them too. Asked for one PR, it builds all the children in a single run
+instead, which takes at most four open children, none of them in `Ready` or `In Progress`.
+
+A build may use 4 GB of memory, its worktree setup included, and a message 2 GB; above that, the kernel kills one of its
+processes. A run is killed after three hours. A worktree goes after a day without a run, unless it holds unpublished
+work.
 
 ## What it reads
 
@@ -44,8 +62,9 @@ From the file `LINEAR_AGENT_SECRETS` names, outside the checkout, one `NAME=valu
 
 A session runs under the service's account, so it can still open that file.
 
-In Linear it moves a ticket to `In Progress`, `In Review`, `Todo`, `Needs Human`, `Needs Shaping` or `Done`, so the team
-needs all six.
+The Linear team needs the statuses `Backlog`, `Ready`, `In Progress`, `In Review`, `Needs Human` and `Done`; the service
+does not start without them. A merge must move the ticket to `Done`, or what it blocks never starts: Linear's GitHub
+integration does that.
 
 ## Install
 
@@ -72,12 +91,18 @@ not to merge, deploy or push to the default branch. Back that with `deny` rules 
    ExecStart=/usr/bin/python3 %h/korg/plugins/korg/linear-agent/runner.py
    # No child process may gain another account's rights through sudo.
    NoNewPrivileges=yes
+   # For the service alone: each run has its own limit, and the slice caps them all.
+   MemoryMax=1G
+   OOMPolicy=continue
+   Slice=linear-agent.slice
    Restart=always
    RestartSec=5
 
    [Install]
    WantedBy=default.target
    ```
+
+   Cap the slice once, below what the machine can spare: `systemctl --user set-property linear-agent.slice MemoryMax=10G`.
 
 3. Give the port a public HTTPS address, and check that `curl -i -d '{}' <url>` answers 401.
 4. On the app's page in Linear, set that address as the webhook, with the agent session events category. Do this last:
@@ -86,5 +111,5 @@ not to merge, deploy or push to the default branch. Back that with `deny` rules 
 Upgrade by checking out the new tag and restarting the unit. A restart interrupts running sessions, and they resume.
 
 The unit's journal has each run's start, with its Claude session id and its systemd scope, and its end. The scope's own log
-ends with its peak memory: `journalctl --user -u '<unit>-*.scope' | grep Consumed`. `LINEAR_AGENT_DB` holds
+ends with its peak memory: `journalctl --user -u '<unit>.service-*.scope' | grep Consumed`. `LINEAR_AGENT_DB` holds
 `sessions`, `builders`, `jobs` and `runs`.

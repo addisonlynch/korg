@@ -54,27 +54,24 @@ it **delivers** end to end. Ask whether the granularity is right, whether each b
 genuinely gates its ticket, and whether any ticket should merge or split. Iterate until the user
 approves. Create nothing before that.
 
-When the breakdown is two to four closely related tickets under one parent, ask whether to **run
-it as one epic**: one agent run builds every ticket in blocking order and opens a single PR,
-which the user reviews and merges once. Without a parent issue from Step 1, an epic needs one:
-create it first, its description the objective the tickets add up to.
-
 ## Step 5: Publish
 
-Create each ticket (and an epic's parent) per `/korg:roadmap` § Create the work item, for its
+Two or more closely related tickets get a parent. Without one from Step 1, create it first, its
+description the objective the tickets add up to, with a **Done when**.
+
+Create each ticket (and a new parent) per `/korg:roadmap` § Create the work item, for its
 filer line and footer, in dependency order, blockers first, so each one's edges can point at
 real identifiers:
 
-- **parent**: the parent issue from Step 1 or, for an epic, the parent created here, when there is one
+- **parent**: the parent issue from Step 1 or the one created here, when there is one
 - **blocked by**: Linear's native blocking relation to each blocker
 - `title`: concise, max 60 chars
 - `labels` per `planning.label_taxonomy`: the area labels for **that ticket**, a `model:*` label
-  per `/korg:roadmap`'s model routing, and `agent-ready` **only on a ticket with no blockers**,
-  not `model:fable`, that the hazards file does not forbid. The runner ignores blocking links,
-  so a blocked ticket queued now could run before its blockers land. **As one epic**: no
-  `agent-ready` on any child. Once every child exists, run `agent-epic order <parent>`; when it
-  exits 0, put `agent-ready` on the parent only, and otherwise show the user its refusal and
-  queue nothing.
+  per `/korg:roadmap`'s model routing
+- `state`: `Backlog`. Once every ticket and blocking relation exists, move tickets to `Ready`, never
+  one that is `model:fable` or that the hazards file forbids. If the parent's children are all new
+  and none is excluded, move only the parent: the agent moves its children. Otherwise move each
+  ticket, not the parent. The agent starts a ticket only when everything that blocks it is done.
 - `description`:
 
 ```markdown
@@ -93,5 +90,4 @@ inline the decision-carrying part and say it came from a prototype.
 ## Step 6: Confirm
 
 List every ticket as a hyperlink, `https://linear.app/<linear.workspace>/issue/<ID>/`, in
-dependency order, marking which are queued now and what each blocked one waits on. For an epic,
-say the parent is queued and list the children in the order `agent-epic order` printed.
+dependency order, marking which are in `Ready` and what each blocked one waits on.

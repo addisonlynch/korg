@@ -67,7 +67,7 @@ line and footer, labelled per the taxonomy at `planning.label_taxonomy`.
 - **Area labels**: you have the diff, so the area is unambiguous: apply the taxonomy's labels
   for the changed path. If nothing clearly fits, apply nothing.
 - **`bug`**: when the finding is a defect rather than a gap or an enhancement.
-- **Never `agent-ready`.** Queueing a ticket for an unattended agent run is a human act; a
+- **State `Backlog`, never `Ready`.** Queueing a ticket for an unattended agent run is a human act; a
   diff the reviewer read must not be able to start one.
 - **A `model:*` label**: when the finding is mechanical (the "net-new gaps in an untouched
   subsystem" or "feature expansion beyond the linked ticket" categories above) and you wrote

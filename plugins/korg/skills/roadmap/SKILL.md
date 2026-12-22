@@ -1,6 +1,6 @@
 ---
 name: roadmap
-description: Capture a feature idea or queue a task for the autonomous agent runner as a Linear issue. Use when the user says "add this to the roadmap", "roadmap idea", "future feature", "queue this", "do this tonight", "save this for later", "put this in the backlog", or invokes /korg:roadmap. Pass --auto (-a) to scope and mark as agent-ready, --file (-f) to file without a review step. --auto with an existing ticket's id makes that ticket ready and returns its route.
+description: Capture a feature idea or queue a task for the project's Linear agent as a Linear issue. Use when the user says "add this to the roadmap", "roadmap idea", "future feature", "queue this", "do this tonight", "save this for later", "put this in the backlog", or invokes /korg:roadmap. Pass --auto (-a) to scope it and put it in Ready, --file (-f) to file without a review step. --auto with an existing ticket's id writes what that ticket lacks and returns its route, without moving it.
 ---
 
 # Roadmap
@@ -10,9 +10,9 @@ If `linear.team`, `linear.workspace`, `planning.label_taxonomy` or `rules.testin
 unset, stop: the project has not configured korg's planning layer. Relative paths in it are from the project root, and a leading `~` is expanded. Talk to Linear the way the project's Linear rule in
 `.claude/rules/` says, and address teams, labels and states by name.
 
-**`--auto`** (`-a`): scope and queue for the autonomous agent runner: full context grilling, and
-the item is marked `agent-ready`. Without the flag, quick capture only. Given one existing ticket's
-id (`--auto <TEAM>-N`), it makes that ticket ready instead, and never queues it.
+**`--auto`** (`-a`): scope and queue for the Linear agent: full context grilling, and the item is
+created in state `Ready`. Without the flag, quick capture only. Given one existing ticket's
+id (`--auto <TEAM>-N`), it writes what that ticket lacks instead, and never moves it.
 
 **`--file`** (`-f`): with `--auto`, skip the Step 5 confirmation and create the work item from the
 draft. Steps 2 to 4 still apply. Quick capture has no confirmation, so alone it changes nothing.
@@ -37,7 +37,7 @@ the description = the full captured text.
 
 ---
 
-## Agent-ready (`--auto`)
+## Ready for an agent (`--auto`)
 
 When the argument is one existing ticket's id and nothing else (`--auto <TEAM>-N`), follow
 [`reference/existing-ticket.md`](reference/existing-ticket.md) instead of the rest of this skill.
@@ -118,8 +118,8 @@ Queue an `--auto` item only when all of these hold:
 - The default is not a one-way door: a production write, money, text a user of the product
   reads, anything the hazards file reserves for a human, or reversing a decision a human made.
 
-Otherwise file it without `agent-ready`, created in state `Needs Human` and assigned to
-`linear.owner` in the same call: the assignment is what notifies the owner. If `linear.owner` is
+Otherwise create it in state `Needs Human`, not `Ready`, and assigned to `linear.owner` in the
+same call: the assignment is what notifies the owner. If `linear.owner` is
 unset, stop.
 
 On an `--auto` item, the line after the filer line, before any heading, is `Default: <X>,
@@ -136,14 +136,15 @@ blocks a create whose description does not end with the footer below.
 Create the issue on team `linear.team`:
 
 - `title`: concise, max 60 chars
+- `state`: `Ready` on the `--auto` path, except where § No person present says `Needs Human`;
+  otherwise `Backlog`
 - `description`: markdown, opening with one italic filer line: from a non-interactive job, the line the project's Linear rule specifies; from an interactive
   session, `*Filed by Claude in an interactive session.*` Its last line, after any
   collapsible section, is exactly `*Filed through /korg:roadmap.*`
 - `labels` (by name), per the taxonomy at `planning.label_taxonomy`: the area and type labels
-  that clearly apply, a `model:*` label (below) when the item is a code change, and on the
-  `--auto` path `agent-ready`. A multi-ticket initiative becomes a parent issue with sub-issues
-  (native hierarchy); stamp `spike` if the deliverable is a document, not a
-  diff.
+  that clearly apply, and a `model:*` label (below) when the item is a code change.
+  A multi-ticket initiative becomes a parent issue with sub-issues (native hierarchy); stamp
+  `spike` if the deliverable is a document, not a diff.
 
 Confirm with a hyperlink built from the response's `identifier`:
 
@@ -153,9 +154,9 @@ Confirm with a hyperlink built from the response's `identifier`:
 
 ## Model routing
 
-The agent runner picks its model from a `model:*` label. Stamp one on every ticket that will
+The agent picks its model from a `model:*` label. Stamp one on every ticket that will
 produce a code change; skip it for research, planning and idea captures with no diff, and for a
-`spike` (a doc deliverable: it gets `agent-ready` and no `model:*`). You are the classifier:
+`spike` (a doc deliverable). You are the classifier:
 
 | Label | Use for |
 |---|---|
@@ -164,6 +165,6 @@ produce a code change; skip it for research, planning and idea captures with no 
 | `model:haiku` | Trivial and fully specified: a string, a constant, a one-line config edit named in the ticket. |
 | `model:fable` | Work the user intends to drive interactively. |
 
-**`model:fable` and `agent-ready` never coexist**: Fable runs only in an interactive shell, so
-the dispatcher never takes it. On the `--auto` path, route from opus, sonnet or haiku. If the
+**`model:fable` never goes in `Ready`**: Fable runs only in an interactive shell, so the agent
+refuses it. On the `--auto` path, route from opus, sonnet or haiku. If the
 work genuinely wants Fable, capture it without `--auto` and say so.
