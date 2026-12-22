@@ -130,6 +130,16 @@ def test_signature():
     assert not receiver.signed("secret", b"hello!", good)
 
 
+@pytest.mark.parametrize("now, sent", [(OWNER, [None, OWNER]), ("someone", [OWNER])])
+def test_owner_who_has_the_ticket_already_is_assigned_it_anew(monkeypatch, now, sent):
+    linear, inputs = receiver.Linear("id", "secret"), []
+    linear.states = {"Needs Human": "s1"}
+    monkeypatch.setattr(linear, "graphql", lambda query, id, input: inputs.append(input))
+    linear.move({"id": "i1", "assignee": {"id": now}}, "Needs Human", OWNER)
+    assert [i["assigneeId"] for i in inputs] == sent
+    assert inputs[-1]["stateId"] == "s1"
+
+
 def test_only_the_owner_is_heard_and_once(db):
     assert receiver.receive(db, event(sender="someone"), OWNER) == (None, None)
     assert receiver.receive(db, event(), OWNER)[0] == "start"
@@ -363,6 +373,18 @@ def test_parent_is_built_child_by_child_then_checked(tmp_path, db, project):
     assert states() == ["Done", "Done", "Done"]
 
 
+def test_child_the_owner_keeps_is_left_alone(tmp_path, db, project):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"] |= {"state": "Ready", "children": ["ABC-2", "ABC-3"]}
+    linear.add("ABC-2")
+    linear.add("ABC-3", "In Progress")
+    agent = service(tmp_path, linear)
+    agent.pick()
+    assert work_next(agent, db) == "start"
+    assert [t["state"] for t in linear.tickets.values()] == ["In Progress", "Ready", "In Progress"]
+    assert linear.said[-1] == ("thought", "Building these children, each in its own PR once nothing blocks it: ABC-2.")
+
+
 def test_child_is_queued_once_when_linears_answer_is_lost(tmp_path, db, project, monkeypatch):
     linear = FakeLinear()
     linear.tickets["ABC-1"] |= {"state": "Ready", "children": ["ABC-2"]}
@@ -397,9 +419,39 @@ def test_parent_says_why_nothing_moves_and_stop_takes_its_children_back(tmp_path
     agent.pick()
     held = ("thought", "Nothing here can start: ABC-2 is in Needs Human; ABC-3 waits for ABC-2.")
     assert linear.said.count(held) == 1
+    assert linear.moves.count(("ABC-1", "Needs Human", OWNER)) == 1
+    assert linear.state == "Needs Human"
     receiver.receive(db, event(sid="thread-ABC-1", action="prompted", signal="stop"), OWNER)
     assert work_next(agent, db) == "stop"
     assert [t["state"] for t in linear.tickets.values()] == ["Backlog", "Needs Human", "Backlog"]
+
+
+def test_stuck_parent_goes_on_once_a_child_can_move(tmp_path, db, project):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"] |= {"state": "Ready", "children": ["ABC-2", "ABC-3"]}
+    linear.add("ABC-2", "Needs Human")
+    linear.add("ABC-3", blocked_by=["ABC-2"])
+    agent = service(tmp_path, linear)
+    agent.pick()
+    work_next(agent, db)
+    agent.pick()
+    assert linear.state == "Needs Human"
+    linear.tickets["ABC-2"]["state"] = "Done"
+    service(tmp_path, linear).pick()  # after a restart
+    assert linear.state == "In Progress"
+
+
+def test_owners_own_needs_human_on_a_parent_stays(tmp_path, db, project):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"] |= {"state": "Ready", "children": ["ABC-2"]}
+    linear.add("ABC-2")
+    agent = service(tmp_path, linear)
+    agent.pick()
+    work_next(agent, db)
+    linear.tickets["ABC-1"]["state"] = "Needs Human"
+    agent.pick()
+    agent.pick()
+    assert linear.state == "Needs Human"
 
 
 def test_stop_on_a_parent_ends_the_build_of_a_canceled_child(tmp_path, db, project, monkeypatch):
