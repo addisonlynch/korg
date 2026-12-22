@@ -55,5 +55,5 @@ ticket on a git event.
   (`docs/linear-agent.md`) works, in a project that runs one: the service moves it.
 - An autonomous path handing work to a human sets **Needs Human** and assigns the owner in one
   `save_issue` call: the assignment is what notifies them.
-- Humans own everything else: re-queueing, Needs Shaping, Ready to Merge, Canceled, and the
-  merge.
+- Humans own everything else: what goes in **Ready**, by hand or by asking a skill or the Linear
+  agent, Ready to Merge, Canceled, and the merge.

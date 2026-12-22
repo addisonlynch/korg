@@ -17,7 +17,7 @@ Report shape:
 ### Label cross-tab
 Open by area: <label> N, <label> N
 Bugs by area: <label> N
-Auto-filed still open: N (N Backlog, N Todo, N Needs Human)
+Auto-filed still open: N (N Backlog, N Ready, N Needs Human)
 Labels in Linear missing from the taxonomy: none | name, name
 ```
 

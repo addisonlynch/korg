@@ -17,9 +17,8 @@ log = logging.getLogger("linear-agent")
 
 MAX_BUILDS = 2
 MAX_CHATS = 1  # no higher: two messages in one thread would resume the same session at once
-MAX_OPEN_PRS = 3
 
-# sessions.id is Linear's agent session id. prior_state is the ticket's state before a build moved it, put back on a stop.
+# sessions.id is Linear's agent session id. prior_state is set while the service has the ticket: its state from before.
 SCHEMA = """
 create table if not exists sessions (
     id text primary key,
@@ -99,8 +98,7 @@ def receive(db, event, owner):
             return None, None
         known = db.execute("select 1 from sessions where id = ?", (sid,)).fetchone()
         if activity.get("signal") == "stop":
-            busy = "select 1 from jobs where session_id = ? and status in ('queued', 'running')"
-            if not db.execute(busy, (sid,)).fetchone():
+            if not known:
                 # The session's created event may still be waiting for a retry, which must not start what was stopped.
                 db.execute("insert or ignore into events values (?)", (f"created:{sid}",))
                 return None, {"type": "response", "body": "Nothing is running in this thread."}
@@ -122,9 +120,9 @@ def receive(db, event, owner):
     return kind, {"type": "thought", "body": reply}
 
 
-def claim(db, open_prs):
-    """Mark the next job running and return it, or None. Stops skip the caps, since they free a slot. open_prs holds the
-    tickets that have a PR open or may be opening one; None when that is unknown, and builds wait."""
+def claim(db, stopping=()):
+    """Mark the next job running and return it, or None. Stops skip the caps, since they free a slot. A message to a
+    session in `stopping` waits, or it would be stopped too."""
     db.execute("begin immediate")
     with db:
         running = "select count(*) from jobs where status = 'running' and kind"
@@ -133,16 +131,15 @@ def claim(db, open_prs):
         if job is None and db.execute(f"{running} in ('start', 'reply')").fetchone()[0] < MAX_CHATS:
             job = db.execute(
                 "select j.id from jobs j join sessions s on s.id = session_id where status = 'queued' and kind != 'build'"
-                f" and not exists ({other} o.status = 'running' and o.kind = 'stop') order by j.id"
+                f" and session_id not in ({', '.join('?' * len(stopping))})"
+                f" and not exists ({other} o.status = 'running' and o.kind = 'stop') order by j.id",
+                stopping,
             ).fetchone()
-        building = db.execute(f"{running} = 'build'").fetchone()[0]
-        if job is None and open_prs is not None and building < MAX_BUILDS:
+        if job is None and db.execute(f"{running} = 'build'").fetchone()[0] < MAX_BUILDS:
             job = db.execute(
-                # A build waits for its ticket's messages, which may change it. The cap is for new PRs only.
+                # A build waits for its ticket's messages, which may change it.
                 "select j.id from jobs j join sessions s on s.id = session_id where status = 'queued' and kind = 'build'"
-                f" and (? or s.ticket in (select value from json_each(?))) and not exists ({other} (o.status ="
-                " 'running' or o.status = 'queued' and o.kind != 'build')) order by j.id",
-                (len(open_prs) < MAX_OPEN_PRS, json.dumps(list(open_prs))),
+                f" and not exists ({other} (o.status = 'running' or o.status = 'queued' and o.kind != 'build')) order by j.id"
             ).fetchone()
         if job is None:
             return None
@@ -154,13 +151,24 @@ def call(url, body, headers):
         with urllib.request.urlopen(urllib.request.Request(url, body, headers), timeout=10) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        e.add_note(e.read().decode(errors="replace"))
+        text = e.read().decode(errors="replace")
+        # Linear answers 400 over its rate limit, which passes. Any other 4xx would be refused again.
+        if e.code < 500 and e.code not in (401, 429) and "RATELIMITED" not in text:
+            raise RuntimeError(f"{url} refused the request: {text}") from e
+        e.add_note(text)
         raise
+
+
+ISSUE = """id identifier priority description state { name type } delegate { id }
+  labels(first: 20) { nodes { id name } }
+  children(first: 50) { nodes { identifier state { name type } } }
+  inverseRelations(first: 50) { nodes { type issue { identifier state { name type } } } }"""
 
 
 class Linear:
     def __init__(self, client_id, client_secret):
         self.client_id, self.client_secret, self.token = client_id, client_secret, None
+        self.states = {}  # the team's, by name
 
     def mint(self):
         # Must equal the scope in bin/linear-agent-token: a mint with another scope revokes every outstanding app token.
@@ -199,22 +207,35 @@ class Linear:
             input={"agentSessionId": session_id, "content": content, "ephemeral": ephemeral},
         )
 
+    def read_states(self, team):
+        query = "query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { states { nodes { id name } } } } }"
+        teams = self.graphql(query, key=team)["teams"]["nodes"]
+        self.states = {state["name"]: state["id"] for found in teams for state in found["states"]["nodes"]}
+
     def issue(self, ticket):
-        return self.graphql(
-            "query($id: String!) { issue(id: $id) { id state { name } delegate { id } labels { nodes { id name } }"
-            " team { states { nodes { id name } } } } }",
-            id=ticket,
-        )["issue"]
+        return self.graphql(f"query($id: String!) {{ issue(id: $id) {{ {ISSUE} }} }}", id=ticket)["issue"]
+
+    def ready(self, team):
+        query = (
+            "query($key: String!, $after: String) { issues(first: 25, after: $after, filter: { team: { key: { eq: $key } },"
+            f' state: {{ name: {{ eq: "Ready" }} }} }}) {{ nodes {{ {ISSUE} }} pageInfo {{ hasNextPage endCursor }} }} }}'
+        )
+        found, page = [], {"hasNextPage": True, "endCursor": None}
+        while page["hasNextPage"]:
+            answer = self.graphql(query, key=team, after=page["endCursor"])["issues"]
+            found, page = found + answer["nodes"], answer["pageInfo"]
+        return found
+
+    def open_thread(self, ticket):
+        query = "mutation($input: AgentSessionCreateOnIssue!) { agentSessionCreateOnIssue(input: $input) { agentSession { id } } }"
+        opened = self.graphql(query, input={"issueId": self.issue(ticket)["id"]})
+        return opened["agentSessionCreateOnIssue"]["agentSession"]["id"]
 
     def comment(self, comment_id):
         return self.graphql("query($id: String!) { comment(id: $id) { body user { id } } }", id=comment_id)["comment"]
 
-    def move(self, ticket, state, assignee=None):
-        issue = self.issue(ticket)
-        ids = {s["name"]: s["id"] for s in issue["team"]["states"]["nodes"]}
-        if state not in ids:
-            raise RuntimeError(f"the team has no {state} state")
-        fields = {"stateId": ids[state]}
+    def move(self, issue, state, assignee=None):
+        fields = {"stateId": self.states[state]}
         if assignee:
             fields["assigneeId"] = assignee
         self.graphql(

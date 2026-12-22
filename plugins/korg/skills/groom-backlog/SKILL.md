@@ -13,7 +13,7 @@ the way the project's Linear rule in `.claude/rules/` says.
 
 Read the backlog out of Linear, produce a grooming report, then execute the changes the user
 approves. This is the bridge between quick capture (`/korg:roadmap`) and the agent queue, which
-needs `agent-ready` plus acceptance criteria. Labels are applied at capture, so grooming is the
+is state `Ready` and needs acceptance criteria. Labels are applied at capture, so grooming is the
 backstop.
 
 **This skill never invents work.** No new feature tickets, no new abstractions, no scope
@@ -21,10 +21,9 @@ expansion. Propose cuts and clarifications, not additions.
 
 ## Scope flag
 
-- (default): the whole open backlog: `Backlog`, `Needs Shaping`, `Todo`, and anything stuck in
-  `Needs Human`.
+- (default): the whole open backlog: `Backlog`, `Ready`, and anything stuck in `Needs Human`.
 - **`--new`** (`-n`): only the untriaged slice: open items with no type label (`bug`, `chore`,
-  `idea`, `spike`) and no `agent-ready`.
+  `idea`, `spike`) that are not in `Ready`.
 
 ## Step 1: Pull the backlog
 
@@ -40,14 +39,14 @@ Flag, with each ticket as a hyperlink:
 
 - **Stale**: no activity in 30+ days. Usually "not yet prioritized", not dead: a **review** item
   with its age. Never pre-fill a Cancel recommendation.
-- **Stuck `agent-ready`**: in `Backlog`/`Todo` with `agent-ready` for 14+ days, unclaimed.
-  Blocked, mis-scoped, or criteria too weak to pick up. Recommend re-checking the criteria or
-  dropping the label.
+- **Stuck in `Ready`**: 14+ days there. Name the ticket that blocks it and what that one waits for;
+  with no blocker, check that the agent is running, and its log.
 - **Stuck in `Needs Human`**: a decision is owed. List these first; they block the agent loop.
   Recommend a concrete next action.
-- **Newly unblocked**: no `agent-ready`, has blocked-by relations, and every blocker is `Done`
-  or `Canceled`. Recommend `agent-ready` when it meets Step 4's bar; it goes under "Make ready"
-  with no drafted criteria when it already has a **Done when**.
+- **Newly unblocked**: in `Backlog`, has blocked-by relations, and every blocker is `Done` or
+  `Canceled`. Recommend `Ready` when it meets Step 4's bar, and removing the link to any `Canceled`
+  blocker: the agent sends a ticket that has one to `Needs Human`. It goes under "Make ready" with
+  no drafted criteria when it already has a **Done when**.
 - **Empty body**: not actionable. Recommend sharpen or cancel.
 - **Possible duplicate**: near-identical titles or overlapping scope; search to confirm.
   Recommend merging into the older ticket.
@@ -78,23 +77,19 @@ is the failure mode, so stay quiet when unclear.
 - **Type**, only when obvious.
 - **Area**, only where it clearly fits.
 - **Routing:**
-  - `agent-ready`: scoped to ~one autonomous run (~2h) with acceptance criteria, or a `spike`,
-    and no blocker that is not `Done` (the runner ignores blocking links).
-    The dispatcher strips it on dispatch, so adding it back is a re-queue and needs the gate.
-  - `Needs Shaping` (a state): a design decision is owed first; which kind goes in the body.
-  - `Needs Human` (a state): an autonomous path handing work to a human (an agent bail, a
-    roadmap filing by a non-interactive job). Grooming never moves a ticket into it.
+  - `Ready`: scoped to ~one autonomous run (~2h) with acceptance criteria, or a `spike`. Open
+    blockers are fine: the agent waits for them.
+  - `Needs Human`: a decision is owed first, a design one included; which kind goes in the body.
 
-Never mark a non-`spike` ticket `agent-ready` without acceptance criteria. If
-`planning.hazards` is set, never mark one `agent-ready` that does what that file forbids an
-unattended run to do: route it `Needs Shaping` or leave it for a human. `model:fable` and
-`agent-ready` never coexist.
+Never move a non-`spike` ticket to `Ready` without acceptance criteria, nor one labelled
+`model:fable`, nor, if `planning.hazards` is set, one that does what that file forbids an unattended
+run to do: leave that one for a human.
 
 ## Step 5: Prioritization pass
 
 Only when `planning.plan` is set and the file has a `## Now` section; otherwise skip and say so.
-Flag `Now` items with no ready ticket, and `agent-ready` tickets that map to work the plan
-parks. Do not reorder Linear or invent priority where the plan is silent.
+Flag `Now` items with no ready ticket, and `Ready` tickets that map to work the plan parks. Do not
+reorder Linear or invent priority where the plan is silent.
 
 ## Step 6: Label cross-tab
 
@@ -112,7 +107,7 @@ One report, grouped by action, every ticket a hyperlink
 ### Decisions owed (Needs Human / stuck)
 - [<ID> — title](url) — {why} → suggest: {action}
 
-### Make ready (add criteria + agent-ready)
+### Make ready (add criteria, move to Ready)
 - [<ID> — title](url) — drafted criteria:
   - {criterion}
 
@@ -140,7 +135,8 @@ Linear before the user answers.
 Only what the user approved:
 
 - **Labels and state**, by name. A cancel gets a one-line reason comment. A move into
-  `Backlog`/`Todo` or an added `agent-ready` passes the re-queue gate first.
+  `Backlog` or `Ready` passes the re-queue gate first.
+- **Links** to canceled blockers: remove them before the move to `Ready`.
 - **Acceptance criteria**: append a `## Done when` section to the description.
 - **Duplicates**: copy any unique detail into the survivor, then cancel the loser with a comment
   `Duplicate of <ID>`.
@@ -151,4 +147,4 @@ Confirm each change as a hyperlink, then summarize what changed and what is left
 
 - Recommend first; mutate only after explicit approval.
 - No new feature tickets: that is `/korg:roadmap`, `/korg:to-prd` and `/korg:to-tickets`.
-- No story points, sizes or sprints. "Ready" means `agent-ready` plus acceptance criteria.
+- No story points, sizes or sprints.

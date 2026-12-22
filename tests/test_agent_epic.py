@@ -24,6 +24,7 @@ def child(
     *,
     blocked_by: list[tuple[int, str]] = (),
     state: str = "unstarted",
+    state_name: str = "Backlog",
     labels: list[str] = (),
     description: str = CRITERIA,
 ) -> dict:
@@ -31,7 +32,7 @@ def child(
         "identifier": f"{TEAM}-{n}",
         "number": n,
         "description": description,
-        "state": {"type": state},
+        "state": {"name": state_name, "type": state},
         "labels": {"nodes": [{"name": name} for name in labels]},
         "inverseRelations": {
             "nodes": [
@@ -99,6 +100,8 @@ class TestOrder:
             pytest.param([child(n) for n in range(11, 16)], "at most 4", id="too-many-children"),
             pytest.param([child(11, description="## What to build\nx\n")], "no Acceptance criteria", id="no-criteria"),
             pytest.param([child(11, labels=["agent-ready"])], "only the parent carries agent-ready", id="queued-child"),
+            pytest.param([child(11, state_name="Ready")], "ABC-11 is in Ready, so it is built on its own", id="ready-child"),
+            pytest.param([child(11, state="started", state_name="In Progress")], "ABC-11 is in In Progress", id="child-under-way"),
             pytest.param([child(11, labels=["Spike"])], "is a spike", id="spike-child"),
             pytest.param([child(11, labels=["model:fable"])], "never runs unattended", id="fable-child"),
             pytest.param([child(11, blocked_by=[(5, "started")])], "blocked by ABC-5, which is outside", id="open-outside-blocker"),
@@ -186,6 +189,12 @@ class TestCheck:
         result = self._check(tmp_path, repo)
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines() == [f"{TEAM}-11 done", f"{TEAM}-12 done", f"{TEAM}-13 done"]
+
+    def test_a_child_that_moved_when_the_pr_opened_is_still_done(self, tmp_path: Path, repo: Path) -> None:
+        self._commit(repo, "one", f"{TEAM}-11")
+        _git(repo, "push", "-q", "origin", f"agent/{PARENT}")
+        result = _run(tmp_path, "check", [child(11, state="started", state_name="In Progress")], cwd=repo)
+        assert result.returncode == 0, result.stderr
 
     def test_a_missing_child_is_incomplete(self, tmp_path: Path, repo: Path) -> None:
         self._commit(repo, "one", f"{TEAM}-11")

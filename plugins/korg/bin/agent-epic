@@ -41,7 +41,7 @@ id="$team-${t##*-}"
 
 # shellcheck disable=SC2016  # $id is a GraphQL variable, not a shell expansion
 query='query($id: String!) { issue(id: $id) { children(first: 50) { nodes {
-  identifier number description state { type } labels { nodes { name } }
+  identifier number description state { name type } labels { nodes { name } }
   inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } }
 } } } }'
 resp=$(curl -sS --fail --max-time 20 -X POST https://api.linear.app/graphql \
@@ -53,7 +53,7 @@ children=$(jq -ce '.data.issue.children.nodes | select(. != null)' <<<"$resp") \
 
 # {order, all, blockers}, {errors} or {none}. A blocking relation reads as `issue` blocks
 # `relatedIssue`, so a child's blockers are its inverse relations of type `blocks`.
-plan=$(jq -c --argjson max "$MAX_CHILDREN" '
+plan=$(jq -c --argjson max "$MAX_CHILDREN" --arg mode "$mode" '
   def refusal: {"agent-ready": "is queued on its own; in epic mode only the parent carries agent-ready",
                 "spike": "is a spike, which has no code for the epic to build",
                 "model:fable": "is model:fable, which never runs unattended"};
@@ -63,10 +63,12 @@ plan=$(jq -c --argjson max "$MAX_CHILDREN" '
   | ($open | map({id: .identifier, num: .number,
       labels: [.labels.nodes[].name | ascii_downcase],
       criteria: ((.description // "") | test("(^|\\n)[ \\t]*(#+[ \\t]*|\\*\\*)?(acceptance criteria|done when)"; "i")),
+      state: .state.name,
       blockers: [.inverseRelations.nodes[] | select(.type == "blocks") | .issue]})) as $kids
   | [ (if ($kids | length) > $max then "\($kids | length) open children; epic mode builds at most \($max)" else empty end),
       ($kids[] | . as $k
-        | (if .criteria then empty else "\(.id) has no Acceptance criteria or Done when section" end),
+        | (select($mode == "order" and (.state | IN("Ready", "In Progress"))) | "\(.id) is in \(.state), so it is built on its own"),
+          (if .criteria then empty else "\(.id) has no Acceptance criteria or Done when section" end),
           (.labels[] | select(refusal[.] != null) | "\($k.id) \(refusal[.])"),
           (.blockers[] | select((.identifier | IN($ids[])) | not) | select(.state.type != "completed")
             | "\($k.id) is blocked by \(.identifier), which is outside the epic and not completed"))

@@ -61,7 +61,7 @@ planning:
   # Every label on the team and when to apply it. The project owns it; korg never edits it.
   label_taxonomy: .korg/label-taxonomy.md
   # Optional. What an unattended run must never do, and what a ticket touching a sensitive area
-  # must say. roadmap --auto, to-tickets and groom-backlog refuse agent-ready work it forbids, and
+  # must say. roadmap --auto, to-tickets and groom-backlog refuse to queue work it forbids, and
   # agent-ticket --ci-implement bails on it.
   hazards: .korg/ticket-hazards.md
   # Where /korg:to-prd writes PRDs. A leading ~ is expanded.
@@ -96,16 +96,12 @@ agent:
 The planning skills talk to Linear the way the project's Linear rule in `.claude/rules/` says
 (including the italic filer line an agent opens a ticket with), and assume:
 
-- states `Backlog`, `Needs Shaping`, `Todo`, `Needs Human`;
-- type labels `bug`, `chore`, `idea`, `spike`, and `agent-ready`, `auto-filed`;
+- states `Backlog`, `Ready`, `Needs Human`;
+- type labels `bug`, `chore`, `idea`, `spike`, and `auto-filed`;
 - `model:opus`, `model:sonnet`, `model:haiku` route the runner's model; `model:fable` marks
-  interactive-only work and never coexists with `agent-ready`;
-- an agent runner that takes `agent-ready` tickets (stripping the label), works each on an
-  `agent/<ID>` branch in about two hours, and skips a ticket that already has an open PR. It
-  ignores blocked-by links, so to-tickets queues only unblocked tickets and groom-backlog queues
-  the rest as their blockers land. The exception is an epic: `agent-ready` on a parent with up
-  to four open children makes one run build every child in blocked-by order, one gated commit each,
-  and open a single PR, so the chain needs one merge instead of one per ticket;
+  interactive-only work and never goes in `Ready`;
+- the [Linear agent](docs/linear-agent.md), which builds each ticket in `Ready` on an `agent/<ID>`
+  branch once nothing blocks it, and a parent by building its children, each in its own PR;
 - `gh`, for groom-backlog's re-queue check.
 
 Every issue an agent creates goes through `/korg:roadmap`: korg's `linear-create-guard` hook
@@ -115,9 +111,6 @@ The review layer runs in CI as reusable workflows: see [docs/callers.md](docs/ca
 the caller each project adds, its inputs and secrets, and the required-check names. The
 `needs-review` label requests a review, `no-auto-review` opts a PR out, and the bot publishes its
 verdict as the `agent-review` check.
-
-The Linear agent, a service that works tickets from their Linear threads, runs outside CI: see
-[docs/linear-agent.md](docs/linear-agent.md).
 
 `/korg:to-prd` opens each PRD with `question` / `decision` / `verdict` / `consumed_by`
 frontmatter and fills `consumed_by` with the parent ticket.
@@ -130,7 +123,7 @@ frontmatter and fills `consumed_by` with the parent ticket.
 | `/korg:verify` | Lint and the scoped tests |
 | `/korg:deslop` | Three-agent adversarial review of the diff, then the worthwhile fixes |
 | `/korg:test-review` | Test-quality review of the tests the diff touched |
-| `/korg:roadmap` | Capture an idea as a Linear issue, or `--auto`/`-a` to scope and queue it for the agent runner; with `--auto`, `--file`/`-f` skips the draft review. `--auto ABC-N` makes an existing ticket ready and prints its route as JSON |
+| `/korg:roadmap` | Capture an idea as a Linear issue, or `--auto`/`-a` to scope it and put it in `Ready`; with `--auto`, `--file`/`-f` skips the draft review. `--auto ABC-N` writes what an existing ticket lacks and prints its route as JSON |
 | `/korg:to-prd` | Write a PRD from the conversation, with its test seams, and a parent issue for it |
 | `/korg:to-tickets` | Break a PRD, parent issue or conversation into vertical-slice tickets with blocked-by links, after you approve the breakdown |
 | `/korg:open-pr` | `/korg:commit`, then open the PR with a structured description and request review |

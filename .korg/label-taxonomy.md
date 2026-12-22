@@ -19,19 +19,17 @@ Apply only when obvious; shaped feature work carries no type label.
 - `bug`: something is broken.
 - `chore`: maintenance with no behaviour change for a consuming project.
 - `idea`: unshaped, captured for later.
-- `spike`: the deliverable is a document or finding, not a code change. May be `agent-ready`;
-  carries no `model:*` label.
+- `spike`: the deliverable is a document or finding, not a code change. Carries no
+  `model:*` label.
 
 ## Model: `Model` group
 
 `model:opus`, `model:sonnet`, `model:haiku`, `model:fable`. The runner's model routing input,
-read by name. `model:fable` is never dispatched: Fable runs only interactively, so it never
-coexists with `agent-ready`.
+read by name. `model:fable` is never built unattended: Fable runs only interactively, so it never
+goes in **Ready**.
 
-## Dispatch and provenance
+## Provenance
 
-- `agent-ready`: an agent may take this. Set by a human only, never by pr-review. The
-  runner removes it when it claims the ticket. Means claimable, not claimed.
 - `auto-filed`: created by a machine (pr-review follow-ups). Provenance, not a hold.
 
 ## Not labels
@@ -39,8 +37,8 @@ coexists with `agent-ready`.
 | Concern | Where it lives |
 |---|---|
 | Epics | Native parent/sub-issues and projects |
-| Shaping owed | **Needs Shaping** status; what kind goes in the body |
-| A human decision owed | **Needs Human** status |
+| An agent may take it | **Ready** status, never set by pr-review |
+| Shaping or a human decision owed | **Needs Human** status; what is needed goes in the body |
 | Ready to merge | **Ready to Merge** status |
 | Priority | Linear's priority field |
 

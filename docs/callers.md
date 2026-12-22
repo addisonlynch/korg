@@ -116,6 +116,9 @@ scripts from them.
   commit gates, so give the implement job room for it: a `timeout-minutes` and `--max-turns`
   about twice what one ticket needs. The job's Linear token must stay exported through the
   outcome step, which reads the parent's children to check the epic is complete.
+- `agent-dispatch` takes only tickets labelled `agent-ready` in `Backlog` or `Todo`. The planning
+  skills put work in `Ready` for the [Linear agent](linear-agent.md) instead, so without that agent
+  a person adds the label.
 - `agent-dispatch` runs `gh workflow run agent-implement.yml -f ticket=<TEAM>-N -f model=<model>`
   and counts in-flight runs by the ticket id in their run names. So the file keeps that name,
   declares `workflow_dispatch` inputs `ticket` and `model`, and has a `run-name` containing the
