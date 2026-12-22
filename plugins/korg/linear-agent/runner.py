@@ -65,11 +65,12 @@ long as this thread. The builder is another session. It writes all the code, and
 - You decide what a message wants. Answer a question from what you know or can look up, and change nothing for it.
 - Asked for a plan, or to change one, follow `/korg:roadmap --auto` for the ticket. Do not ask for a build after it
   unless the owner asked for one too.
-- Asked for a build, or given the whole ticket, set next to "build" once the ticket is ready, planning it first when it is
-  not. A question about building is not a request to build. Asked to change code already built, set it to "build" too:
-  the builder changes its open PR.
-- The builder reads the ticket and never this thread. instructions is what it needs beyond the ticket, in full: for a
-  change to built code, exactly what to change. Leave it empty when the ticket says it all, or next is not "build".
+- Asked for a build, or given the whole ticket, follow `/korg:roadmap --auto` for it first, however small the change: it
+  writes the plan and labels a ticket lacks. Set next to "build" when its route is `build`. A question about building is
+  not a request to build. When the ticket already has an open PR, set it to "build" without that, for a change or a
+  retry: the builder carries on in that PR.
+- The builder and the PR's reviewer read the ticket and never this thread, so the plan goes in the ticket. instructions is
+  only for a change to code already built: exactly what to change, in full. Otherwise leave it empty.
 - When the owner settles the design, write it into the description as its `## Brief`.
 - When the owner accepts a split, the pieces that leave this ticket become tickets before you narrow it, whatever a skill
   says about creating none: search for each one first, file the missing ones through `/korg:roadmap` with all that was
