@@ -41,6 +41,9 @@ owner, the parent's thread says why. Moving it to `Ready` again, or asking for a
 `Backlog`. A stop request in its thread stops them too. Asked for one PR, it builds all the children in a single run
 instead, which takes at most four open children, none of them in `Ready` or `In Progress`.
 
+A build starts from the latest default branch, even when the ticket was planned earlier. A branch that already has work
+on it stays where it is.
+
 A build may use 4 GB of memory, its worktree setup included, and a message 2 GB; above that, the kernel kills one of its
 processes. A run is killed after three hours. A worktree goes after a day without a run, unless it holds unpublished
 work.

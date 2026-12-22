@@ -594,6 +594,17 @@ class Runner:
             pushed = git("ls-remote", "--heads", "origin", f"refs/heads/{branch}")
             git("worktree", "add", "--no-track", str(path), "-b", branch, f"origin/{branch if pushed else 'HEAD'}")
 
+    def update_worktree(self, ticket):
+        """Move a branch with no work of its own to the latest default branch, which may have moved since the planning."""
+        path = self.worktree(ticket)
+        if git("log", "--oneline", "origin/HEAD..HEAD", cwd=path):
+            return
+        if git("status", "--porcelain", cwd=path):
+            log.warning("%s: uncommitted changes, so its worktree was not updated", ticket)
+            return
+        git("fetch", "origin")
+        git("merge", "--ff-only", "origin/HEAD", cwd=path)
+
     def remove_worktree(self, ticket):
         """Remove the ticket's worktree and local branch, unless they hold unpublished work."""
         path, branch = self.worktree(ticket), f"agent/{ticket}"
@@ -632,8 +643,10 @@ class Runner:
             try:
                 if not worktree.exists():
                     self.add_worktree(ticket)
+                if role == "builder":
+                    self.update_worktree(ticket)
             except subprocess.CalledProcessError as e:
-                raise RuntimeError(f"making the worktree failed: {e.stderr[-1500:]}") from e
+                raise RuntimeError(f"preparing the worktree failed: {e.stderr[-1500:]}") from e
             finally:
                 if worktree.exists():  # git can fail and still leave it
                     self.marker(ticket).touch()
