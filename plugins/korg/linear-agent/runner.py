@@ -116,10 +116,7 @@ def rules(role):
     hazards = config("planning.hazards")
     text = RULES + (BUILDER if role == "builder" else PLANNER)
     if hazards:
-        text += (
-            f'- Read {hazards} before you build a ticket or set next to "build". Do neither for a ticket it says to refuse.'
-            " Its children are judged at their own turns.\n"
-        )
+        text += f'- Read {hazards} before you build a ticket or set next to "build". Do neither for a ticket it says to refuse.\n'
     return text.replace("{agent}", config("linear.agent"))
 
 
