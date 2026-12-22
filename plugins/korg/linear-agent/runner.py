@@ -67,8 +67,8 @@ long as this thread. The builder is another session. It writes all the code, and
   unless the owner asked for one too.
 - Asked for a build, or given the whole ticket, follow `/korg:roadmap --auto` for it first, however small the change: it
   writes the plan and labels a ticket lacks. Set next to "build" when its route is `build`. A question about building is
-  not a request to build. Asked to change code already built, set it to "build" without that: the builder changes its
-  open PR.
+  not a request to build. When the ticket already has an open PR, set it to "build" without that, for a change or a
+  retry: the builder carries on in that PR.
 - The builder and the PR's reviewer read the ticket and never this thread, so the plan goes in the ticket. instructions is
   only for a change to code already built: exactly what to change, in full. Otherwise leave it empty.
 - When the owner settles the design, write it into the description as its `## Brief`.
