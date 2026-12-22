@@ -27,7 +27,7 @@ Filter the candidate findings against them:
 
 Applies only when a prior bot review exists on the PR (the fetch above returned threads). Your
 job in round N is re-verifying the prior rounds' findings against the new commits: the check
-must green when those are resolved, and a reviewer that keeps finding one fresh nit per round
+must green when those are resolved, and a reviewer that keeps finding one fresh finding per round
 on code nobody touched must never keep the loop alive or escalate a clean PR.
 
 A candidate finding with **no prior thread** is admissible at a gating severity
@@ -43,7 +43,7 @@ reviewed commit**:
    actually changed between rounds.
 3. Anchored inside that changed set → post at whatever severity it earns. The previous round's
    own fixes can genuinely introduce bugs, and those must gate.
-4. Anchored on a surface unchanged since the prior round → post as `[nit]` (or `[follow-up]`
-   when it clears that bar), noting it was surfaced on a re-review. Never `[blocker]` or
+4. Anchored on a surface unchanged since the prior round → post as `[late]` (or `[follow-up]`
+   when it clears that bar), and name in the body the severity it earns. Never `[blocker]` or
    `[fix here]`: it stays visible to the human without burning a fix round. If it is real, the
    human promotes it; the loop does not.
