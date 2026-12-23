@@ -491,7 +491,7 @@ def test_builder_session_lasts_until_its_model_changes(tmp_path, db, project):
 OPEN_PR = '[{"state": "OPEN", "mergedAt": null}]'
 
 
-def build_ending(tmp_path, db, *turns, dirty=True, pr="[]", labels=()):
+def build_ending(tmp_path, db, *turns, dirty=True, pushed=False, pr="[]", labels=()):
     """Run a build whose turns end as given, its worktree and PR the same throughout. Returns Linear and all that was said."""
     linear = FakeLinear(labels)
     agent = service(tmp_path, linear)
@@ -499,6 +499,9 @@ def build_ending(tmp_path, db, *turns, dirty=True, pr="[]", labels=()):
     agent.marker("ABC-1").touch()
     if dirty:
         (agent.worktree("ABC-1") / "new.py").touch()
+    if pushed:
+        commit(agent.worktree("ABC-1"), "the work")
+        runner.git("push", "-q", "origin", "HEAD", cwd=agent.worktree("ABC-1"))
     write_executable(tmp_path / "stubs/gh", f"#!/bin/sh\ncase \"$*\" in *'--head agent/ABC-1 '*) echo '{pr}' ;; esac\n")
     answer(tmp_path, *turns)
     queue(db, "s1", "ABC-1", "build")
@@ -527,6 +530,12 @@ def test_build_that_never_finishes_goes_to_the_owner(tmp_path, db, project):
     assert len(runs(tmp_path)) == 3
     assert linear.state == "Needs Human"
     assert said[-1] == "I stopped 3 times before this was finished. What is left: the work reported as unfinished.\n\nLater."
+
+
+@pytest.mark.parametrize("then, turns", [("Done", 3), ("Needs Human", 1)])
+def test_pushed_work_without_a_pr_is_not_done(tmp_path, db, project, then, turns):
+    linear, _ = build_ending(tmp_path, db, *[("The answer.", then, "")] * 3, dirty=False, pushed=True)
+    assert (len(runs(tmp_path)), linear.state) == (turns, "Needs Human")
 
 
 @pytest.mark.parametrize("then, dirty, labels", [("Needs Human", False, ()), ("Done", False, ()), ("Done", True, ["Spike"])])

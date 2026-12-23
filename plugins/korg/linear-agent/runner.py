@@ -584,7 +584,9 @@ class Runner:
             found.append("uncommitted changes")
         if git("log", "--oneline", "HEAD", "--not", "--remotes", cwd=path):
             found.append("commits that are not pushed")
-        if (found or then == "In Review") and not self.pr_since(ticket, started):
+        # A refusal can find an earlier build's commits on the branch, so only "Done" is held to them.
+        wrote = found or then == "In Review" or then == "Done" and git("log", "--oneline", "origin/HEAD..HEAD", cwd=path)
+        if wrote and not self.pr_since(ticket, started):
             found.append("no open PR")
         return found
 
