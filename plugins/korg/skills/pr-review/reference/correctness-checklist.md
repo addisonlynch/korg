@@ -43,8 +43,9 @@ downgrade it to a `[nit]` that names why it is benign instead of posting `[fix h
 This is not a licence to wave through a genuine test weakening: the default stays verbatim
 `[fix here]`.
 
-The script does not cover `.github/workflows/`. When the diff changes a file there, read the whole
-file and judge these yourself. Each is a `[fix here]` unless the PR's own purpose is that change:
+In `.github/workflows/` the script sees only a removed test command. For each changed file there,
+read the whole file and post each of these as `[fix here]`. The first two become a `[nit]` that
+quotes the ticket when the ticket asks for that change:
 
 - a check that no longer runs, or no longer fails: removed, skipped by a new `if:` or path filter,
   `continue-on-error`, `|| true`

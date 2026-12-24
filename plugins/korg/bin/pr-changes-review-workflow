@@ -2,7 +2,7 @@
 # Does this PR change the workflow file that starts the review? claude-code-action then refuses to
 # run, since a PR could rewrite its own reviewer, so such a PR routes to a human instead of the bot.
 #
-# Usage:   pr-touches-workflows <pr-number>
+# Usage:   pr-changes-review-workflow <pr-number>
 # Env:     GH_TOKEN, GITHUB_REPOSITORY — for the PR files API
 #          GITHUB_WORKFLOW_REF        — names that file: in a reusable workflow it is the caller's
 #          GITHUB_OUTPUT              — `wf` appended (true/false), when set
@@ -16,7 +16,7 @@
 # on every agent PR.
 set -euo pipefail
 
-pr="${1:?usage: pr-touches-workflows <pr-number>}"
+pr="${1:?usage: pr-changes-review-workflow <pr-number>}"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 : "${GITHUB_WORKFLOW_REF:?GITHUB_WORKFLOW_REF is required}"
 own="${GITHUB_WORKFLOW_REF#"$GITHUB_REPOSITORY/"}"

@@ -1,4 +1,4 @@
-"""PR-scoped reads and gates: pr-ci-status, pr-touches-workflows, pr-comment-once,
+"""PR-scoped reads and gates: pr-ci-status, pr-changes-review-workflow, pr-comment-once,
 pr-base-is-default."""
 
 import json
@@ -167,7 +167,7 @@ printf '%s' "$STUB_FILES" | jq -r "$jqf"
             "GITHUB_WORKFLOW_REF": "owner/repo/.github/workflows/review.yml@refs/pull/77/merge",
             "GITHUB_OUTPUT": str(out),
         }
-        return run("pr-touches-workflows", ["77"], stubs, env), outputs(out)
+        return run("pr-changes-review-workflow", ["77"], stubs, env), outputs(out)
 
     @pytest.mark.parametrize(
         ("files", "expected"),
@@ -177,7 +177,6 @@ printf '%s' "$STUB_FILES" | jq -r "$jqf"
             pytest.param([".github/workflows/ci.yml"], "false", id="another-workflow"),
             pytest.param(["bin/x.sh", "src/a.py"], "false", id="no-workflow-file"),
             pytest.param([], "false", id="empty-diff"),
-            # Only the whole path counts.
             pytest.param(["docs/.github/workflows/review.yml"], "false", id="nested-lookalike-path"),
             pytest.param([".github/workflows/review.yml.md"], "false", id="prefix-lookalike-path"),
         ],
