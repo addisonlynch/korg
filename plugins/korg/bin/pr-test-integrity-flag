@@ -4,9 +4,8 @@
 # Makefile test recipe (a removed `pytest` or `npm run test` line). pr-review's
 # correctness reviewer cites this script's output verbatim as [fix here] findings.
 #
-# A `.github/workflows/ci.yml` touch is deliberately NOT flagged: pr-touches-workflows
-# routes every workflow-file PR to a human before the reviewer that runs this script, so the
-# script never sees one.
+# A `.github/workflows/` change is deliberately NOT flagged: no line pattern tells a weakened check
+# from an ordinary edit, so the reviewer judges it (correctness-checklist.md).
 #
 # Usage:   pr-test-integrity-flag <pr-number>
 # Env:     GH_TOKEN, GITHUB_REPOSITORY — for `gh pr diff`

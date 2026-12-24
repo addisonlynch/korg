@@ -164,6 +164,7 @@ printf '%s' "$STUB_FILES" | jq -r "$jqf"
             "STUB_FILES": json.dumps([{"filename": f} for f in files]),
             "STUB_GH_EXIT": str(gh_exit),
             "GITHUB_REPOSITORY": "owner/repo",
+            "GITHUB_WORKFLOW_REF": "owner/repo/.github/workflows/review.yml@refs/pull/77/merge",
             "GITHUB_OUTPUT": str(out),
         }
         return run("pr-touches-workflows", ["77"], stubs, env), outputs(out)
@@ -171,13 +172,14 @@ printf '%s' "$STUB_FILES" | jq -r "$jqf"
     @pytest.mark.parametrize(
         ("files", "expected"),
         [
-            pytest.param([".github/workflows/ci.yml"], "true", id="workflow-file"),
-            pytest.param(["bin/x.sh", ".github/workflows/ci.yml"], "true", id="workflow-among-others"),
+            pytest.param([".github/workflows/review.yml"], "true", id="review-workflow"),
+            pytest.param(["bin/x.sh", ".github/workflows/review.yml"], "true", id="review-workflow-among-others"),
+            pytest.param([".github/workflows/ci.yml"], "false", id="another-workflow"),
             pytest.param(["bin/x.sh", "src/a.py"], "false", id="no-workflow-file"),
             pytest.param([], "false", id="empty-diff"),
-            # The anchor matters: these must NOT count as workflow files.
-            pytest.param(["docs/.github/workflows/x.yml"], "false", id="nested-lookalike-path"),
-            pytest.param([".github/workflows-notes.md"], "false", id="prefix-lookalike-path"),
+            # Only the whole path counts.
+            pytest.param(["docs/.github/workflows/review.yml"], "false", id="nested-lookalike-path"),
+            pytest.param([".github/workflows/review.yml.md"], "false", id="prefix-lookalike-path"),
         ],
     )
     def test_classification(self, tmp_path: Path, files: list[str], expected: str) -> None:
@@ -195,9 +197,9 @@ printf '%s' "$STUB_FILES" | jq -r "$jqf"
         assert "repos/owner/repo/pulls/77/files" in argv
 
     def test_a_gh_failure_fails_rather_than_classifying_as_false(self, tmp_path: Path) -> None:
-        """A silent false sends a workflow PR to a bot that cannot review it, and the human waits
+        """A silent false sends the PR to a bot that cannot review it, and the human waits
         on a review that never arrives."""
-        result, outs = self._run(tmp_path, [".github/workflows/ci.yml"], gh_exit=1)
+        result, outs = self._run(tmp_path, [".github/workflows/review.yml"], gh_exit=1)
         assert result.returncode == 1
         assert "cannot classify" in result.stderr
         assert outs == {}
