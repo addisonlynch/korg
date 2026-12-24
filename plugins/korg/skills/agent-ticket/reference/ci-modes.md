@@ -51,6 +51,9 @@ Push nothing, post a PR comment that names the contradiction (both sides, quoted
 comes from), and stop. The job sees the head unchanged and leaves the `pushless-round:<sha>`
 marker that ends the loop on this head.
 
+Do the same when a finding needs an edit under `.github/workflows/`, naming the finding: the app
+token cannot push workflow files.
+
 Commit and push with `/korg:commit "Address review"` (never a raw `git commit`, never
 `--quick`). It runs every check however small the fix, deslop's three reviewers included, each as
 a subagent. A check you cannot run is a failed gate: push nothing and stop, naming the check in a

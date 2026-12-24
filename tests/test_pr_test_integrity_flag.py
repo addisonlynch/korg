@@ -1,5 +1,5 @@
 """pr-test-integrity-flag: the deterministic flags for a deleted test file, a net drop in test
-assertions, and a neutered Makefile test recipe."""
+assertions, and a neutered test recipe."""
 
 from pathlib import Path
 
@@ -146,6 +146,17 @@ index 5555555..6666666 100644
  test-backend:
 -	pytest
 +	true
+"""
+
+_WORKFLOW_TEST_COMMAND_DIFF = """\
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 1111111..2222222 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -10,3 +10,3 @@ jobs:
+       - run: uv sync --locked
+-      - run: uv run pytest -q
++      - run: uv run pytest -q || true
 """
 
 _MAKEFILE_NON_TEST_DIFF = """\
@@ -335,6 +346,11 @@ class TestPrTestIntegrityFlag:
         result = self._run(tmp_path, _MAKEFILE_FRONTEND_TEST_TARGET_DIFF)
         assert result.returncode == 0, result.stderr
         assert "touches Makefile test target: Makefile" in result.stdout
+
+    def test_a_test_command_neutered_in_a_workflow_is_flagged(self, tmp_path: Path) -> None:
+        result = self._run(tmp_path, _WORKFLOW_TEST_COMMAND_DIFF)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == ["touches workflow test command: .github/workflows/ci.yml"]
 
     def test_a_makefile_diff_that_only_adds_a_test_invocation_is_not_flagged(self, tmp_path: Path) -> None:
         """The inverse of the neutering check: a brand-new test target adds a `pytest` line and

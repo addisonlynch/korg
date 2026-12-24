@@ -20,7 +20,7 @@ on:
         type: string
         default: ''
       human_reviewer:
-        description: Login whose approving or changes-requested review is the verdict on workflow-file PRs; a comment review is none. Defaults to the repository owner.
+        description: Login whose approving or changes-requested review is the verdict on a PR that changes the caller's own workflow file; a comment review is none. Defaults to the repository owner.
         type: string
         default: ''
       linear_mcp_server:
@@ -36,9 +36,10 @@ on:
         required: false
 
 jobs:
-  # Publishes the agent-review check on workflow-file PRs off the human reviewer's actual
-  # review; on every other PR the bot's own verdict owns the check. A plain comment review is no
-  # verdict, and is filtered here rather than in the step so its run cannot cancel an approval's.
+  # Publishes the agent-review check on a PR that changes the caller's own workflow file, off the
+  # human reviewer's actual review; on every other PR the bot's own verdict owns the check. A plain
+  # comment review is no verdict, and is filtered here rather than in the step so its run cannot
+  # cancel an approval's.
   human-verdict:
     if: >-
       github.event_name == 'pull_request_review' &&
@@ -62,14 +63,15 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REVIEW_STATE: ${{ github.event.review.state }}
         run: |
-          # Scope check inlined rather than pr-touches-workflows: a checkout here would run
+          # Scope check inlined rather than pr-changes-review-workflow: a checkout here would run
           # PR-controlled code with checks: write.
           # `gh pr diff` requests the diff media type, which counts as repository content and
           # 403s under this job's deliberately narrow scopes. The files API answers the same
           # question and is covered by pull-requests: read.
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')
-          if ! grep -q '^\.github/workflows/' <<<"$files"; then
-            echo "not a workflow-file PR; the bot's verdict owns the check"
+          own="${GITHUB_WORKFLOW_REF#"$GITHUB_REPOSITORY/"}"
+          if ! grep -qxF "${own%%@*}" <<<"$files"; then
+            echo "the review workflow is unchanged; the bot's verdict owns the check"
             exit 0
           fi
           conclusion=success
@@ -80,7 +82,7 @@ jobs:
             -f name=agent-review -f head_sha="$HEAD_SHA" \
             -f status=completed -f conclusion="$conclusion" \
             -f "output[title]=Human review: $REVIEW_STATE" \
-            -f "output[summary]=Workflow-file PR; the human reviewer's submitted review is the verdict." \
+            -f "output[summary]=This PR changes the review workflow; the human reviewer's submitted review is the verdict." \
             --jq '.id' > /dev/null
           echo "agent-review completed as $conclusion from the $REVIEW_STATE review"
 
@@ -129,13 +131,13 @@ jobs:
         run: |
           echo "$GITHUB_WORKSPACE/.korg-harness/plugins/korg/bin" >> "$GITHUB_PATH"
           grep -qxF '.korg-harness/' .git/info/exclude || echo '.korg-harness/' >> .git/info/exclude
-      - name: Detect workflow-file changes
+      - name: Detect a change to the review workflow
         id: scope
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
-        run: .korg-harness/plugins/korg/bin/pr-touches-workflows "$PR"
-      - name: Route workflow-file PRs to human (bot cannot review these)
+        run: .korg-harness/plugins/korg/bin/pr-changes-review-workflow "$PR"
+      - name: Hand a review-workflow change to a human
         if: steps.scope.outputs.wf == 'true'
         # needs-review is cleared by the last step. No check opens here: "Expected" already
         # blocks the merge, and human-verdict publishes the verdict off the human's review,
@@ -147,7 +149,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           .korg-harness/plugins/korg/bin/pr-comment-once "$PR" "workflow-file-review" \
-            "This PR modifies .github/workflows/; the review bot cannot run on workflow files (GitHub restricts it). A human needs to review it: submitting your review is what completes the agent-review check."
+            "This PR modifies the workflow that starts the review, so the review bot cannot run on it. A human needs to review it: submitting your review is what completes the agent-review check."
       # Exports LINEAR_API_KEY so CI speaks to Linear as the app actor, never as the human, and
       # its assignments and mentions notify them. Gated behind the scope check so a rotated
       # secret or a Linear outage cannot stop the human-handoff comment above. Best-effort:
