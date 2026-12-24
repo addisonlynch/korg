@@ -72,12 +72,12 @@ what `runs/E###/` has:
 5. Disproved, no gain, or broken beyond the budget: write down why under Ruled out, and go to
    step 8.
 6. A gain: start one fresh reviewer with `prompts/review.md`. It writes `review.md`.
-7. Passed: merge with `git -C code merge --no-ff --no-edit`, `best` checked out in `code/`. Score
-   `best` again when the merged code differs from what was scored. Failed, or passed with
+7. Passed: with `best` checked out in `code/`, `git -C code merge --no-ff --no-edit exp/E###-<name>`.
+   Score `best` again when the merged code differs from what was scored. Failed, or passed with
    conditions: repair, or step 5.
 8. In the same turn: the ledger's experiment row, the idea's state, current best and next step,
-   time and tokens. Commit the loop folder, then <how records leave the machine>. Remove the
-   worktree; the branch stays.
+   time and tokens. Commit the loop folder, then <how records leave the machine>. Once
+   it is merged or ruled out, remove the worktree; the branch stays.
 
 **Repair:** when the brief's budget has room, add what broke to the brief and start a fresh
 experimenter on the same branch. Its result is scored and reviewed like the first.
