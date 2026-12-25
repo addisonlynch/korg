@@ -47,9 +47,14 @@ it is an interrupted run:
   versions the same binary; `built` shows it.
 - **It decides what was done from the results,** never from what the code reports. Compare the
   cases found in the output with the cases in the manifest.
+- **Its number holds when a cost reaches zero.** Once `best` pays nothing for one part, a ratio
+  against `best` divides by zero.
 - **It counts all the cost.** Child processes, setup the change could move work into, and caches: vary
   something in each score that makes a cache filled by an earlier one useless. What stays outside
   the measurement is in the plan.
+- **It enforces the plan's limits.** Each cap and each "never" that a command could break is refused
+  in code, for setup's own runs too, from before the first of them. A rule that is only written
+  down gets broken.
 - **It takes the lock itself:** `<loops directory>/.lock`, shared by every loop on the machine, with
   `flock` or the platform's equivalent, for the whole run. It waits for an idle machine once, after
   taking the lock and before the first measurement: later its own work is the load.
@@ -69,7 +74,7 @@ are caught by exit 1, fault 5 by a main number that still contains the cost:
 4. one input crashes;
 5. cost moves to a place the measurement could miss: a child process, a build step, a cache.
 
-Add one for each floor, and one for the easiest way you can think of to cheat this goal. A fault
+Add one for each floor, one for each limit it enforces, and one for the easiest way you can think of to cheat this goal. A fault
 is caught only when the floor it was built to break is the one that fails, by the expected count:
 a fault that breaks everything proves nothing. When the scorer misses one, fix the scorer, never
 the fault.

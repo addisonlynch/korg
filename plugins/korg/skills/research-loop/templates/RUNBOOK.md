@@ -30,6 +30,9 @@ bench/score check                        # and the manifest hash is the ledger's
   `<lock and cap prefix: flock <loops directory>/.lock, then what keeps it under the CPU and memory cap>`.
 - Experiments may overlap; timings may not. Compare only numbers from the same scorer, inputs and
   manifest.
+- When a stop ends the loop or part of its goal, tell <owner> in the same turn: <how to reach the
+  owner while the loop runs>, and the ledger. Say what stopped, why, what goes on without it, and
+  what would reopen it. Then go on with what is left.
 - The lead never reviews its own change, and never edits the plan or `bench/`. It does only the
   loop: shipping a result, and any other work, gets its own session.
 - Commits in `code/` are plain git commits on the loop's branches. The project's own commit and
@@ -51,7 +54,7 @@ what `runs/E###/` has:
 
 ## 4. Run one experiment
 
-1. Take the ledger's next step. Copy `prompts/brief.md` to `runs/E###/brief.md`, with the next
+1. Take the ledger's next step. Create `runs/E###/`, copy `prompts/brief.md` to `runs/E###/brief.md`, with the next
    number, and fill it in: the cheapest test that could disprove the idea comes first, and the
    rule has numbers. Add the ledger row as `open`.
 2. `git -C code worktree add -b exp/E###-<name> .claude/worktrees/E### best`, then, with the
@@ -72,15 +75,16 @@ what `runs/E###/` has:
 5. Disproved, no gain, or broken beyond the budget: write down why under Ruled out, and go to
    step 8.
 6. A gain: start one fresh reviewer with `prompts/review.md`. It writes `review.md`.
-7. Passed: with `best` checked out in `code/`, `git -C code merge --no-ff --no-edit exp/E###-<name>`.
-   Score `best` again when the merged code differs from what was scored. Failed, or passed with
-   conditions: repair, or step 5.
+7. Merge, with or without conditions: when `best` has moved since the score, rebase and score again
+   first, since two changes that pass alone can break a floor together. Then, with `best` checked
+   out in `code/`, `git -C code merge --no-ff --no-edit exp/E###-<name>`, and copy each condition to
+   the ledger's Before it ships. Repair: below, or step 5.
 8. In the same turn: the ledger's experiment row, the idea's state, current best and next step,
    time and tokens. Commit the loop folder, then <how records leave the machine>. Once
    it is merged or ruled out, remove the worktree; the branch stays.
 
-**Repair:** when the brief's budget has room, add what broke to the brief and start a fresh
-experimenter on the same branch. Its result is scored and reviewed like the first.
+**Repair:** when the brief's budget has room, add what broke to the brief, rename `report.md` and
+`review.md` to `report-1.md` and `review-1.md`, and start a fresh experimenter on the same branch. Its result is scored and reviewed like the first.
 
 After every third accepted change, profile `best` again and rank the ideas anew: the shares have
 moved.
@@ -88,11 +92,12 @@ moved.
 ## 5. Finish
 
 1. When `best` reaches the target, or the loop stops with something merged, freeze one candidate:
-   tag it, and score it beside the baseline with `--repeat 3`.
-2. Tell <owner> what it gains and what it loses in the plan's product terms.
+   tag it, and score it beside the baseline with `--repeat 3`. Leave out what a stop ended, and say so.
+2. Tell <owner> what it gains and what it loses in the plan's product terms, which gains are bench
+   only, and every open condition under Before it ships.
 3. Write `NEXT-ROUNDS.md`: what each shelved idea had, why it stopped, and what was not tried.
-4. Commit the records, then <how records leave the machine>. The result ships as `PLAN.md` says,
-   from its own session.
+4. Commit the records, then <how records leave the machine>. The result ships from its own session,
+   by section 7.
 
 ## 6. Start unattended
 
@@ -106,3 +111,15 @@ with nobody there ends the run:
 > The goal is met when <the target, as numbers, from the candidate's three scores>, with the score
 > folders named in your final message and the ledger current. It is also met when you must stop early
 > by the plan's "Stop when". Then write down what happened and stop. Don't work around it.
+
+## 7. Ship
+
+When <owner> has chosen what ships, paste into a new session in the project's checkout:
+
+> /goal Ship <the changes> from the loop in `<loop folder>`, as its `PLAN.md` says under "Ships by".
+> Meet each of their conditions in the ledger's Before it ships, or list it as open for me. Wire the
+> change into the code production runs, not only what the bench calls, and score that form. Ship
+> changes with different risks apart.
+>
+> The goal is met when each pull request is open with its score and its open conditions, and the
+> ledger says what shipped and what did not. Don't merge.

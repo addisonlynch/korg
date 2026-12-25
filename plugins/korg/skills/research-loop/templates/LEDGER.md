@@ -9,6 +9,7 @@ measured or estimated, and how many runs it is the mean of.
 |---|---|
 | **Best** | `best` = `<commit>` |
 | **Its number** | <value and unit>, mean of <n> scores of this code: <x>x over the baseline |
+| **Of that, ready to ship** | <the number without the changes that have open conditions, scored or, labelled so, estimated> |
 | **Bench manifest** | `<sha256 of bench/MANIFEST.sha256>` |
 | **Running now** | nothing |
 | **Next step** | <one step> |
@@ -37,6 +38,11 @@ Verdicts: open, merged, disproved, no gain, failed, near miss.
 
 | # | Idea | Branch, commit | Scores | Result | Verdict | Time, tokens |
 |---|---|---|---|---|---|---|
+
+## Before it ships
+
+| # | Condition, from the review | Who can meet it | Met by |
+|---|---|---|---|
 
 ## Review queue
 

@@ -19,8 +19,9 @@ is missing, or it leaves out one of these, stop and say what is missing; never g
 - what a loop never touches: production, networks, credentials;
 - where records are pushed or copied, off the machine.
 
-It may also name an account for experiments, and say what to measure for goals the project expects
-and what misleads there. Its boundaries go into every plan and win over this skill.
+It may also name a read-only way to production's records, how to reach the owner while a loop
+runs, an account for experiments, and say what to measure for goals the project expects and what
+misleads there. Its boundaries go into every plan and win over this skill.
 
 The **owner** is the user. The **lead** is the session that runs the loop later, from the loop
 folder's files alone. It starts a fresh **experimenter** and a fresh **reviewer** for each change.
@@ -44,6 +45,20 @@ Read the code and measure before asking anything: how the thing runs today, what
 the cost goes. Then draft [`templates/PLAN.md`](templates/PLAN.md) with a proposed answer in every
 field, and ask only what the code cannot answer, one question at a time.
 
+Two things the code cannot answer come first, because a loop finds every gap in them and counts it
+as a gain:
+
+- **What must not be lost.** Go through what the thing produces: each kind of output, how complete,
+  how fresh, in what order, and what a failure looks like. Say who uses it, and ask the user what
+  may get worse, by how much, and what may not at any gain. Ask by example: "an item that arrives
+  within an hour of the first read is picked up a day later. Is that acceptable?" An output nobody
+  answered for gets the floor "no change".
+- **How production differs from the bench.** Read production's records the way the environment file
+  allows, and fill in the plan's table: volume, concurrency, the time between steps, the share of
+  each kind of input, how often a call fails on an ordinary day. Each difference becomes a test
+  case or a floor, or marks the gains it touches as "bench only". What you can't read is a request
+  to the owner, with the query to run, before the ideas are ranked.
+
 - **Main number.** Prefer what the change controls (CPU-seconds, bytes, peak memory) to elapsed
   time on a shared machine. When elapsed time is the goal, measure it on an idle machine and
   record CPU beside it.
@@ -51,6 +66,9 @@ field, and ask only what the code cannot answer, one question at a time.
   code under test.
 - **Floors.** What must not get worse, by how much, and what a user or developer would see if it
   did. If you can't say what they would see, ask the user.
+- **Stops.** For anything that fails now and then on its own, take the ordinary rate from
+  production's records and stop on a rate clearly above it. A stop on the first failure ends the
+  loop by chance.
 - **Size.** Light unless a row says otherwise:
 
   | Question | If yes |
@@ -62,9 +80,11 @@ field, and ask only what the code cannot answer, one question at a time.
   In a light loop every accepted change returns results identical to the baseline's.
 
 Show the plan and wait for the user's approval. Nothing below starts without it. With nobody there
-to answer, stop here with the draft, unless the request approved the plan in advance: then the plan
-says so, and reading it is the first request to the owner in the ledger. From then on only the
-owner changes the plan: when Step 4 shows it is wrong, propose the change and ask again.
+to answer, stop here with the draft, unless the request approved the plan in advance and says what
+must not be lost: then the plan says so, and reading it is the first request to the owner in the
+ledger. From then on only the owner changes the plan, and a rule in it is copied into the runbook
+as it stands, neither stricter nor looser. When Step 4 shows it is wrong, propose the change and
+ask again.
 
 ## Step 3: Build the folder
 
@@ -126,7 +146,7 @@ Commit the records, then report:
 - what the scorer does not cover;
 - the ranked ideas, and the estimated time per experiment;
 - what is needed from the user;
-- the start prompt from the runbook's last section, filled in, for the user to paste into a new
+- the start prompt from the runbook's section 6, filled in, for the user to paste into a new
   session in the loop folder, and the permission mode to start it in: with nobody there to answer,
   the first permission prompt ends the run.
 
