@@ -84,7 +84,7 @@ what `runs/E###/` has:
    it is merged or ruled out, remove the worktree; the branch stays.
 
 **Repair:** when the brief's budget has room, add what broke to the brief, rename `report.md` and
-`review.md` to `report-1.md` and `review-1.md`, and start a fresh experimenter on the same branch. Its result is scored and reviewed like the first.
+`review.md` to `report-<n>.md` and `review-<n>.md`, `n` the next unused number, and start a fresh experimenter on the same branch. Its result is scored and reviewed like the first.
 
 After every third accepted change, profile `best` again and rank the ideas anew: the shares have
 moved.

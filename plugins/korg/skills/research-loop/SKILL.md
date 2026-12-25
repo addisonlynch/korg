@@ -52,20 +52,20 @@ as a gain:
   how fresh, in what order, and what a failure looks like. Say who uses it, and ask the user what
   may get worse, by how much, and what may not at any gain. Ask by example: "an item that arrives
   within an hour of the first read is picked up a day later. Is that acceptable?" An output nobody
-  answered for gets the floor "no change".
+  answered for gets the floor "no change". The answers are the plan's floors.
 - **How production differs from the bench.** Read production's records the way the environment file
   allows, and fill in the plan's table: volume, concurrency, the time between steps, the share of
   each kind of input, how often a call fails on an ordinary day. Each difference becomes a test
   case or a floor, or marks the gains it touches as "bench only". What you can't read is a request
   to the owner, with the query to run, before the ideas are ranked.
 
+The other fields, from the code and your measurements:
+
 - **Main number.** Prefer what the change controls (CPU-seconds, bytes, peak memory) to elapsed
   time on a shared machine. When elapsed time is the goal, measure it on an idle machine and
-  record CPU beside it.
+  record CPU beside it. When it covers several things, weight them as production uses them.
 - **Scope.** Which files an experiment may change. For a test suite, say whether that includes the
   code under test.
-- **Floors.** What must not get worse, by how much, and what a user or developer would see if it
-  did. If you can't say what they would see, ask the user.
 - **Stops.** For anything that fails now and then on its own, take the ordinary rate from
   production's records and stop on a rate clearly above it. A stop on the first failure ends the
   loop by chance.
@@ -97,7 +97,7 @@ ask again.
 | `LEDGER.md` | current best and next step, ideas, every experiment | you, then the lead |
 | `prompts/` | the experiment and review prompts | you, now |
 | `bench/` | scorer, frozen inputs, baseline results, manifest, the scripts that made them | you, now; read-only after |
-| `code/` | a clone of the project; `best` is the accepted code, tag `baseline` the start | lead |
+| `code/` | a clone of the project; `best` is the accepted code, tag `baseline` the start | you, now; then the lead |
 | `runs/E###/` | brief, choices, report, review of one experiment | each role its own file |
 | `runs/scores/` | one new folder per score, never reused | scorer |
 | `.claude/settings.json` | deny rules | you, now |

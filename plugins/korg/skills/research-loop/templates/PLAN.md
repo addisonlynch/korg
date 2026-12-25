@@ -6,9 +6,8 @@ Approved by <owner> on <date>. Only <owner> changes it.
 **Baseline:** <value, one measurement; the ledger has the mean of three>
 **Target:** <value, and what makes it worth stopping there>
 **May change:** <the files or parts an experiment may edit>
-**Floors:** <what must not get worse, by how much, and what counts as a near miss, if anything>
+**Floors:** <what must not get worse, by how much, and what counts as a near miss, if anything; for each, the owner's answer, or "no change" where none was given>
 **In product terms:** <what a user or developer sees if a floor slips>
-**The owner's answers:** <what may get worse, by how much, and what may not at any gain, as asked and answered>
 **Size:** <light, or full, or light with a holdout or an account, and why>
 **Not measured:** <cost or behaviour outside the scorer, and why that is acceptable>
 
