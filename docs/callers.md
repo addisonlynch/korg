@@ -49,7 +49,7 @@ review.
 |---|---|---|
 | `runner_target` | `''` | Runner for both `claude-review` and `human-verdict`. `''` or `github`: `ubuntu-latest`. Anything else: `[self-hosted, <value>]`. |
 | `claude_executable` | `''` | Pre-installed Claude Code binary on a self-hosted runner, used by the reviewer sessions and the action. Without it, and on hosted runners, the workflow installs a pinned Claude Code with `npm` into the job's temp directory, so the runner needs `npm`. |
-| `human_reviewer` | repository owner | Login whose approving or changes-requested review is the verdict on workflow-file PRs; a comment review is none. Set it when the owner is an organization. |
+| `human_reviewer` | repository owner | Login whose approving or changes-requested review is the verdict on a PR that changes this caller file, which the bot cannot review; a comment review is none. Set it when the owner is an organization. |
 | `linear_mcp_server` | `linear` | Server name in the project's `.mcp.json`; the reviewer's allowlist grants `mcp__<name>`. |
 
 | Secret | Required | Used for |

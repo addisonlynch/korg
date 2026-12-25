@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
 # Deterministically flags a PR diff for the class of change that must never slip through as a
 # mere model judgment call: a deleted test file, a net drop in test assertions, or a neutered
-# Makefile test recipe (a removed `pytest` or `npm run test` line). pr-review's
+# test recipe (a `pytest` or `npm run test` line removed from the Makefile or a workflow). pr-review's
 # correctness reviewer cites this script's output verbatim as [fix here] findings.
-#
-# A `.github/workflows/ci.yml` touch is deliberately NOT flagged: pr-touches-workflows
-# routes every workflow-file PR to a human before the reviewer that runs this script, so the
-# script never sees one.
 #
 # Usage:   pr-test-integrity-flag <pr-number>
 # Env:     GH_TOKEN, GITHUB_REPOSITORY — for `gh pr diff`
 # Output:  one flag line per finding on stdout, in this order: deleted test files, weakened
-#          assertions, Makefile test-target touches. No output means no findings.
+#          assertions, Makefile test-target touches, workflow test-command touches. No output means
+#          no findings.
 # Exit:    0 on a successful classification (findings or none); 1 if the diff could not be
 #          read — never a silent "no findings", which would let one of these actually happen.
 set -euo pipefail
@@ -33,6 +30,7 @@ is_test_path() {
 
 deleted_test_files=()
 makefile_touched=""
+workflow_touched=""
 removed_asserts=0
 added_asserts=0
 
@@ -87,10 +85,10 @@ while IFS= read -r line; do
       # matched because the frontend targets shell out to npm, so ordinary edits that merely
       # contain "test" — `.PHONY: … test …`, the `@test -n "$(m)"` guard, `npm run test:build` —
       # do not false-positive.
-      if [[ "$line" == -* && "$current_file" == "Makefile" ]] \
+      if [[ "$line" == -* && ( "$current_file" == "Makefile" || "$current_file" == .github/workflows/* ) ]] \
         && { [[ "$line" =~ (^|[^a-zA-Z])pytest([^a-zA-Z]|$) ]] \
           || [[ "$line" =~ npm[[:space:]]+run[[:space:]]+test([^a-zA-Z:._-]|$) ]]; }; then
-        makefile_touched=1
+        if [ "$current_file" = Makefile ]; then makefile_touched=1; else workflow_touched="$current_file"; fi
       fi
       ;;
   esac
@@ -106,5 +104,6 @@ if [ "$removed_asserts" -gt "$added_asserts" ]; then
 fi
 
 [ -n "$makefile_touched" ] && echo "touches Makefile test target: Makefile"
+[ -n "$workflow_touched" ] && echo "touches workflow test command: $workflow_touched"
 
 exit 0
