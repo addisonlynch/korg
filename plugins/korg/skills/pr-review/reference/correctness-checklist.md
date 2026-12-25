@@ -25,11 +25,10 @@ pr-test-integrity-flag <pr-number>
 ```
 
 It deterministically flags a deleted test file, a net drop in test assertions, or a neutered
-test recipe (a removed test-runner line). (A `.github/workflows/` touch is not flagged: those
-PRs route to a human before this reviewer runs, so the script never sees one.) This is computed
-by script, not model judgment: post each line it outputs as its own `[fix here]` finding, quoted
-verbatim, rather than re-deriving the check by eyeballing the diff. Empty output counts as "no
-findings" **only from a call that exited 0**; do not invent one.
+test recipe (a removed test-runner line). This is computed by script, not model judgment: post each
+line it outputs as its own `[fix here]` finding, quoted verbatim, rather than re-deriving the check
+by eyeballing the diff. Empty output counts as "no findings" **only from a call that exited 0**; do
+not invent one.
 
 **A call that did not run is not "no findings".** If the invocation is denied, errors, or exits
 non-zero, its empty stdout says nothing about the diff, and treating it as clean is the fail-open
@@ -43,6 +42,16 @@ downgrade it to a `[nit]` that names why it is benign instead of posting `[fix h
 `[fix here]` fails the `agent-review` check, so a provably-benign line must not go out as one.
 This is not a licence to wave through a genuine test weakening: the default stays verbatim
 `[fix here]`.
+
+In `.github/workflows/` the script sees only a removed test command. For each changed file there,
+read the whole file and post each of these as `[fix here]`. The first two become a `[nit]` that
+quotes the ticket when the ticket asks for that change:
+
+- a check that no longer runs, or no longer fails: removed, skipped by a new `if:` or path filter,
+  `continue-on-error`, `|| true`
+- a job that a branch or PR can start, given a wider `permissions:`, a secret, or a self-hosted
+  runner it did not have
+- text from a PR, issue, branch name or commit message expanded with `${{ }}` inside a `run:`
 
 ## Comments
 

@@ -7,7 +7,7 @@ judge.
 - **Review and dispatch machinery**: refuse an unattended task that changes
   `.github/workflows/`, `plugins/korg/hooks/`, `linear-agent-token`, the scripts that publish,
   finalize or route the `agent-review` check (`publish-review-check`, `review-check-finalize`,
-  `verify-review-submitted`, `pr-touches-workflows`), or what this repo's review judges by
+  `verify-review-submitted`, `pr-changes-review-workflow`), or what this repo's review judges by
   (`.korg.yml`, `.korg/review-checklist.md`, `.claude/rules/testing-signal.md`). These go
   through a human-driven PR.
 - **Releases**: refuse a task that bumps the version, creates a tag or edits a consuming

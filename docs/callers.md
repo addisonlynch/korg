@@ -5,7 +5,7 @@ workflow under its own `.github/workflows/` and pins a korg tag. The reusable wo
 checks out korg at that same ref and runs its scripts from there; the project checkout
 supplies `.korg.yml`.
 
-Pin an exact release tag (`@v0.4.3`). korg's `v*` tags cannot be moved or deleted, and there is
+Pin an exact release tag (`@v0.4.4`). korg's `v*` tags cannot be moved or deleted, and there is
 no floating `@v1`.
 
 ## PR review
@@ -32,7 +32,7 @@ permissions:
 
 jobs:
   review:
-    uses: addisonlynch/korg/.github/workflows/pr-review.yml@v0.4.3
+    uses: addisonlynch/korg/.github/workflows/pr-review.yml@v0.4.4
     secrets: inherit
     with:
       runner_target: ${{ vars.RUNNER_TARGET }}
@@ -49,7 +49,7 @@ review.
 |---|---|---|
 | `runner_target` | `''` | Runner for both `claude-review` and `human-verdict`. `''` or `github`: `ubuntu-latest`. Anything else: `[self-hosted, <value>]`. |
 | `claude_executable` | `''` | Pre-installed Claude Code binary on a self-hosted runner, used by the reviewer sessions and the action. Without it, and on hosted runners, the workflow installs a pinned Claude Code with `npm` into the job's temp directory, so the runner needs `npm`. |
-| `human_reviewer` | repository owner | Login whose approving or changes-requested review is the verdict on workflow-file PRs; a comment review is none. Set it when the owner is an organization. |
+| `human_reviewer` | repository owner | Login whose approving or changes-requested review is the verdict on a PR that changes this caller file, which the bot cannot review; a comment review is none. Set it when the owner is an organization. |
 | `linear_mcp_server` | `linear` | Server name in the project's `.mcp.json`; the reviewer's allowlist grants `mcp__<name>`. |
 
 | Secret | Required | Used for |
@@ -77,7 +77,7 @@ permissions:
 
 jobs:
   guard:
-    uses: addisonlynch/korg/.github/workflows/base-guard.yml@v0.4.3
+    uses: addisonlynch/korg/.github/workflows/base-guard.yml@v0.4.4
 ```
 
 No inputs or secrets.
