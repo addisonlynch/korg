@@ -1,6 +1,6 @@
 # Ledger: <goal>
 
-Written by the lead only, in the same turn as what it records. Every number says whether it was
+Written by the setup session, then by the lead only, in the same turn as what it records. Every number says whether it was
 measured or estimated, and how many runs it is the mean of.
 
 ## Current best and next step
