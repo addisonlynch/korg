@@ -47,8 +47,19 @@ open children, none of them in `Ready` or `In Progress`.
 A build starts from the latest default branch, even when the ticket was planned earlier. A branch that already has work
 on it stays where it is.
 
+A build is over when its PR is open and everything is committed and pushed, which the service checks in the worktree and
+on GitHub. One that wrote nothing, or a `spike`, can also end with a question or as `Done`. When something is left, the
+service sends the builder back to finish, in the same session, and says so in the thread. The ticket goes to
+`Needs Human` after three turns, or when two in a row end with a question.
+
+A PR that the agent built and that stays in `In Review` is looked at every five minutes. When it conflicts with the
+default branch, or a workflow failed on its last commit, the builder gets another turn on it, once no check is running and
+nothing has happened on the PR for 20 minutes. After three such turns in a day the ticket goes to `Needs Human`. A stop
+request ends this until the next build, and the label `no-auto-review` on the PR for good. Review findings are left to
+the review workflow.
+
 A build may use 4 GB of memory, its worktree setup included, and a message 2 GB; above that, the kernel kills one of its
-processes. A run is killed after three hours. A worktree goes after a day without a run, unless it holds unpublished
+processes. Each turn is killed after three hours. A worktree goes after a day without a run, unless it holds unpublished
 work.
 
 ## What it reads

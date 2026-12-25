@@ -24,7 +24,8 @@ import json, os, sys, time
 from pathlib import Path
 d, argv = Path(os.environ["STUB_DIR"]), sys.argv[1:]
 with (d / "runs").open("a") as f:
-    f.write(json.dumps({"argv": argv, "token": os.environ["GH_TOKEN"], "memory": os.environ["MEMORY"]}) + "\\n")
+    f.write(json.dumps({"argv": argv, "token": os.environ["GH_TOKEN"], "memory": os.environ["MEMORY"],
+                        "background": os.environ["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"]}) + "\\n")
 if "--session-id" in argv:
     transcripts = Path.home() / ".claude/projects/p"
     transcripts.mkdir(parents=True, exist_ok=True)
@@ -193,7 +194,8 @@ def project(tmp_path, monkeypatch):
     (tmp_path / "home").mkdir()
     write_executable(stubs / "claude", CLAUDE_STUB)
     write_executable(stubs / "systemd-run", SYSTEMD_RUN_STUB)
-    write_executable(stubs / "gh", "#!/bin/sh\necho '[]'\n")
+    # has_pr() finds no PR, and pr_since() finds an open one.
+    write_executable(stubs / "gh", """#!/bin/sh\ncase "$*" in *"--state all"*) echo '[{"state": "OPEN", "mergedAt": null}]' ;; *) echo '[]' ;; esac\n""")
     write_executable(stubs / "systemctl", '#!/bin/sh\necho "$@" >> "$STUB_DIR/systemctl_argv"\n')
     for name, value in {"STUB_DIR": stubs, "GH_TOKEN": "read", "HOME": tmp_path / "home", "PATH": f"{stubs}:{runner.os.environ['PATH']}"}.items():
         monkeypatch.setenv(name, str(value))
@@ -257,6 +259,7 @@ def test_delegated_ticket_is_planned_then_built(tmp_path, db, project):
     assert "Skill" not in option(build, "--disallowedTools")
     assert option(plan, "--session-id") != option(build, "--session-id")
     for run in (plan, build):
+        assert run["background"] == "1" and "Monitor" in option(run, "--disallowedTools")
         prompt = option(run, "--append-system-prompt")
         assert "docs/hazards.md" in prompt and "You are Robin." in prompt
         assert option(run, "--plugin-dir") == str(BIN.parent)
@@ -266,7 +269,7 @@ def test_delegated_ticket_is_planned_then_built(tmp_path, db, project):
 @pytest.mark.parametrize(("own_commit", "built_on"), [(False, "the blocker's merge"), (True, "the ticket's own")])
 def test_build_starts_from_the_latest_main_unless_the_branch_has_commits(tmp_path, db, project, own_commit, built_on):
     agent = service(tmp_path, FakeLinear(["agent-ready"]))
-    answer(tmp_path, ("Planned.", "build", ""), ("PR is open.", "In Review", ""))
+    answer(tmp_path, ("Planned.", "build", ""), *[("PR is open.", "In Review", "")] * 3)
     receiver.receive(db, event(), OWNER)
     work_next(agent, db)
     if own_commit:
@@ -275,6 +278,7 @@ def test_build_starts_from_the_latest_main_unless_the_branch_has_commits(tmp_pat
     agent.pick()
     assert work_next(agent, db) == "build"
     assert runner.git("log", "-1", "--format=%s", cwd=agent.worktree("ABC-1")) == built_on
+    assert ["this left: commits that are not pushed." in option(run, "-p") for run in runs(tmp_path)[2:]] == [True] * 2 * own_commit
 
 
 def test_ready_ticket_with_no_plan_is_planned_first(tmp_path, db, project):
@@ -308,7 +312,7 @@ def test_blocked_ticket_waits_and_one_with_a_canceled_blocker_goes_to_the_owner(
 def test_change_to_an_open_pr_goes_to_the_builder_at_once(tmp_path, db, project):
     linear = FakeLinear()
     linear.tickets["ABC-1"]["state"] = "In Review"
-    write_executable(tmp_path / "stubs/gh", "#!/bin/sh\necho '[{\"number\": 5}]'\n")
+    write_executable(tmp_path / "stubs/gh", "#!/bin/sh\necho '[{\"state\": \"OPEN\", \"mergedAt\": null}]'\n")
     agent = service(tmp_path, linear)
     answer(tmp_path, ("On it.", "build", "Make it red."), ("Changed.", "In Review", ""))
     receiver.receive(db, event(action="prompted", body="make it red"), OWNER)
@@ -466,7 +470,7 @@ def test_stop_on_a_parent_ends_the_build_of_a_canceled_child(tmp_path, db, proje
     order, halt = [], agent.halt_ticket
     monkeypatch.setattr(agent, "halt_ticket", lambda ticket: (order.append(ticket), halt(ticket)))
     assert work_next(agent, db) == "stop"
-    assert jobs(db) == [("stop", "done"), ("build", "cancelled")]
+    assert jobs(db)[:2] == [("stop", "done"), ("build", "cancelled")]
     assert order == ["ABC-1", "ABC-3", "ABC-2"]  # the one being built does not wait for the rest
 
 
@@ -482,6 +486,187 @@ def test_builder_session_lasts_until_its_model_changes(tmp_path, db, project):
     assert option(again, "--resume") == option(first, "--session-id")
     assert [option(run, "--model") for run in (first, again, new)] == ["haiku", "haiku", "opus"]
     assert option(new, "--session-id") != option(first, "--session-id")
+
+
+OPEN_PR = '[{"state": "OPEN", "mergedAt": null}]'
+
+
+def build_ending(tmp_path, db, *turns, dirty=True, pushed=False, pr="[]", labels=()):
+    """Run a build whose turns end as given, its worktree and PR the same throughout. Returns Linear and all that was said."""
+    linear = FakeLinear(labels)
+    agent = service(tmp_path, linear)
+    agent.add_worktree("ABC-1")
+    agent.marker("ABC-1").touch()
+    if dirty:
+        (agent.worktree("ABC-1") / "new.py").touch()
+    if pushed:
+        commit(agent.worktree("ABC-1"), "the work")
+        runner.git("push", "-q", "origin", "HEAD", cwd=agent.worktree("ABC-1"))
+    write_executable(tmp_path / "stubs/gh", f"#!/bin/sh\ncase \"$*\" in *'--head agent/ABC-1 '*) echo '{pr}' ;; esac\n")
+    answer(tmp_path, *turns)
+    queue(db, "s1", "ABC-1", "build")
+    work_next(agent, db)
+    return linear, [body for _, body in linear.said if body != "Building."]
+
+
+def test_build_that_stops_early_is_sent_back_and_its_reply_is_not_posted(tmp_path, db, project):
+    turns = [("Reviewers are running.", "In Review", ""), ("Go on?", "Needs Human", ""), ("Red or blue?", "Needs Human", "")]
+    linear, said = build_ending(tmp_path, db, *turns)
+    assert said == ["Not finished yet, so I am carrying on."] * 2 + ["Red or blue?"]
+    assert linear.moves == [("ABC-1", "In Progress", None), ("ABC-1", "Needs Human", OWNER)]
+    first, second, third = runs(tmp_path)
+    assert option(second, "--resume") == option(third, "--resume") == option(first, "--session-id")
+    assert "this left: uncommitted changes, no open PR." in option(second, "-p")
+
+
+def test_question_asked_again_goes_to_the_owner(tmp_path, db, project):
+    linear, said = build_ending(tmp_path, db, *[("Red or blue?", "Needs Human", "")] * 3)
+    assert len(runs(tmp_path)) == 2
+    assert (linear.state, said[-1]) == ("Needs Human", "Red or blue?")
+
+
+def test_build_that_never_finishes_goes_to_the_owner(tmp_path, db, project):
+    linear, said = build_ending(tmp_path, db, *[("Later.", "unfinished", "")] * 4, dirty=False, pr=OPEN_PR)
+    assert len(runs(tmp_path)) == 3
+    assert linear.state == "Needs Human"
+    assert said[-1] == "I stopped 3 times before this was finished. What is left: the work reported as unfinished.\n\nLater."
+
+
+@pytest.mark.parametrize("then, turns", [("Done", 3), ("Needs Human", 1)])
+def test_pushed_work_without_a_pr_is_not_done(tmp_path, db, project, then, turns):
+    linear, _ = build_ending(tmp_path, db, *[("The answer.", then, "")] * 3, dirty=False, pushed=True)
+    assert (len(runs(tmp_path)), linear.state) == (turns, "Needs Human")
+
+
+@pytest.mark.parametrize("then, dirty, labels", [("Needs Human", False, ()), ("Done", False, ()), ("Done", True, ["Spike"])])
+def test_refusal_and_spike_end_without_a_pr(tmp_path, db, project, then, dirty, labels):
+    linear, said = build_ending(tmp_path, db, ("The answer.", then, ""), dirty=dirty, labels=labels)
+    assert (linear.state, said) == (then, ["The answer."])
+
+
+@pytest.mark.parametrize(
+    "state, merged, turns",
+    [("OPEN", None, 1), ("MERGED", "2999-01-01T00:00:00Z", 1), ("MERGED", "2020-01-01T00:00:00Z", 3), ("CLOSED", None, 3)],
+)
+def test_build_needs_a_pr_that_is_open_or_was_merged_meanwhile(tmp_path, db, project, state, merged, turns):
+    pr = json.dumps([{"state": state, "mergedAt": merged}])
+    build_ending(tmp_path, db, *[("PR is open.", "In Review", "")] * 3, dirty=False, pr=pr)
+    assert len(runs(tmp_path)) == turns
+
+
+def test_finished_build_does_not_wait_for_github(tmp_path, db, project):
+    linear, said = build_ending(tmp_path, db, ("PR is open.", "In Review", ""), dirty=False, pr="'; exit 1; '")
+    assert (linear.state, said) == ("In Review", ["PR is open."])
+
+
+def pr_stub(tmp_path, runs=(), **fields):
+    """A `gh` that lists one open PR, of ABC-1, and the runs of its last commit, newest first."""
+    pr = {
+        "headRefName": "agent/ABC-1", "headRefOid": "abc", "isCrossRepository": False, "labels": [],
+        "mergeable": "MERGEABLE", "updatedAt": "2020-01-01T00:00:00Z", "state": "OPEN", "mergedAt": None,
+    } | fields  # fmt: skip
+    runs = [{"databaseId": n, "workflowName": name, "status": "completed" if end else "in_progress", "conclusion": end} for n, (name, end) in enumerate(runs)]
+    write_executable(tmp_path / "stubs/gh", f"""#!/bin/sh\ncase "$*" in "run list --commit abc "*) echo '{json.dumps(runs)}' ;; *) echo '{json.dumps([pr])}' ;; esac\n""")
+
+
+def built(tmp_path, db, state="In Review"):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"]["state"] = state
+    db.execute("insert into builders values ('ABC-1', 'opus', 'c1', null)")
+    queue(db, "s1", "ABC-1", "build")
+    db.execute("update jobs set status = 'done'")
+    return linear, service(tmp_path, linear)
+
+
+@pytest.mark.parametrize(
+    "checks, fields, broken",
+    [
+        ([], {"mergeable": "CONFLICTING"}, "it conflicts with the default branch"),
+        ([("Tests", "failure"), ("Lint", "success"), ("Tests", "success")], {}, "Tests failed (run 0)"),
+        ([("Tests", "skipped"), ("Tests", "cancelled"), ("Tests", "timed_out")], {}, "Tests failed (run 2)"),
+        ([("Tests", "failure")], {"mergeable": "CONFLICTING"}, "it conflicts with the default branch, Tests failed (run 0)"),
+        ([("Tests", "success"), ("Tests", "failure")], {}, None),
+        ([("Lint", ""), ("Tests", "failure")], {}, None),
+        ([("Tests", "failure")], {"labels": [{"name": "no-auto-review"}]}, None),
+        ([("Tests", "failure")], {"isCrossRepository": True}, None),
+        ([("Tests", "failure")], {"updatedAt": "2999-01-01T00:00:00Z"}, None),
+        ([("Tests", "failure")], {"headRefName": "agent/ABC-2"}, None),
+    ],
+)
+def test_pr_that_cannot_be_merged_goes_back_to_its_builder(tmp_path, db, project, checks, fields, broken):
+    linear, agent = built(tmp_path, db)
+    pr_stub(tmp_path, checks, **fields)
+    agent.mend()
+    agent.mend()  # its turn is waiting already
+    assert [json.loads(row["payload"])["instructions"] for row in db.execute("select payload from jobs")][1:] == ([broken] if broken else [])
+    if broken:
+        answer(tmp_path, ("Fixed.", "In Review", ""))
+        work_next(agent, db)
+        assert linear.said == [("thought", f"The PR cannot be merged yet: {broken}. Fixing that."), ("response", "Fixed.")]
+        assert f"The PR cannot be merged: {broken}. Pull its branch first" in option(runs(tmp_path)[0], "-p")
+        assert linear.state == "In Review"
+
+
+def test_pr_that_stays_broken_goes_to_the_owner_until_they_answer(tmp_path, db, project):
+    linear, agent = built(tmp_path, db)
+    pr_stub(tmp_path, [("Tests", "failure")])
+    answer(tmp_path, *[("Fixed.", "In Review", "")] * 4)
+    for _ in range(3):
+        agent.mend()
+        work_next(agent, db)
+    agent.mend()
+    assert receiver.claim(db) is None
+    assert linear.moves[-1] == ("ABC-1", "Needs Human", OWNER)
+    assert linear.said[-1][0] == "elicitation" and "Tests failed (run 0)" in linear.said[-1][1]
+    agent.queue("s1", "build", since="Needs Human", instructions="Try again.")
+    work_next(agent, db)
+    agent.mend()
+    assert claimed(db) == ("s1", "build")
+
+
+def test_tries_of_an_earlier_day_do_not_count(tmp_path, db, project):
+    _, agent = built(tmp_path, db)
+    pr_stub(tmp_path, [("Tests", "failure")])
+    for _ in range(3):
+        agent.queue("s1", "build", since="In Review", mend=True, instructions="Tests failed")
+    db.execute("update jobs set status = 'done', created_at = 1")
+    agent.mend()
+    assert claimed(db) == ("s1", "build")
+
+
+def test_broken_pr_is_left_alone_when_the_owner_has_its_ticket(tmp_path, db, project):
+    linear, agent = built(tmp_path, db, "Ready to Merge")
+    pr_stub(tmp_path, [("Tests", "failure")])
+    agent.mend()
+    assert receiver.claim(db) is None
+    linear.tickets["ABC-1"]["state"] = "In Review"
+    agent.mend()
+    linear.tickets["ABC-1"]["state"] = "In Progress"  # the owner took it while the turn waited
+    work_next(agent, db)
+    assert linear.moves == [] and not (tmp_path / "stubs/runs").exists()
+
+
+def test_stopped_parent_leaves_its_childrens_prs_alone_whatever_is_said_after(tmp_path, db, project):
+    linear, agent = built(tmp_path, db)
+    linear.add("ABC-9", "In Progress", children=["ABC-1"])
+    pr_stub(tmp_path, [("Tests", "failure")])
+    queue(db, "s9", "ABC-9", "stop")
+    work_next(agent, db)
+    answer(tmp_path, ("Tests.", "none", ""))
+    receiver.receive(db, event(action="prompted", body="what was left?"), OWNER)
+    work_next(agent, db)
+    agent.mend()
+    assert receiver.claim(db) is None
+
+
+def test_one_pr_that_cannot_be_read_does_not_hold_up_the_rest(tmp_path, db, project, monkeypatch):
+    _, agent = built(tmp_path, db)
+    db.execute("insert into builders values ('ABC-2', 'opus', 'c2', null)")
+    prs = [{"headRefName": f"agent/ABC-{n}", "isCrossRepository": False, "labels": [], "updatedAt": "2020"} for n in (2, 1)]
+    monkeypatch.setattr(runner, "output", lambda *_, **__: json.dumps(prs))
+    monkeypatch.setattr(agent, "broken", lambda pr: "Tests failed")
+    agent.mend()  # ABC-2 has no job and no ticket
+    assert claimed(db) == ("s1", "build")
 
 
 def test_fable_ticket_is_not_built(tmp_path, db, project):

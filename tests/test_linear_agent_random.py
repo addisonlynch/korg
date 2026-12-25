@@ -170,6 +170,13 @@ class Service(runner.Runner):
             raise OSError("no answer")
         return self.building(ticket) or ticket in self.linear.prs
 
+    def left(self, ticket, then, spike, started):
+        pause()
+        if then == "unfinished" or not self.linear.sure and self.linear.rng.random() < 0.1:
+            self.linear.good.discard(ticket)
+            return ["work"]
+        return []
+
     def run(self, session, job, message, claude_id, model, follow):
         rng, ticket, building = self.linear.rng, session["ticket"], job["kind"] == "build"
         if building:
@@ -411,7 +418,7 @@ def test_epics_are_built_in_the_order_of_their_links(batch, tmp_path, service):
 @pytest.fixture
 def service(monkeypatch):
     """The runner with nothing outside this process."""
-    clock = types.SimpleNamespace(time=runner.time.time, sleep=pause)
+    clock = types.SimpleNamespace(**vars(runner.time) | {"sleep": pause})
     monkeypatch.setattr(runner, "time", clock)
     monkeypatch.setattr(runner, "config", lambda key: "ABC")
     monkeypatch.setattr(runner, "subprocess", types.SimpleNamespace(run=lambda *a, **k: None))
