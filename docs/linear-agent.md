@@ -53,10 +53,25 @@ service sends the builder back to finish, in the same session, and says so in th
 `Needs Human` after three turns, or when two in a row end with a question.
 
 A PR that the agent built and that stays in `In Review` is looked at every five minutes. When it conflicts with the
-default branch, or a workflow failed on its last commit, the builder gets another turn on it, once no check is running and
-nothing has happened on the PR for 20 minutes. After three such turns in a day the ticket goes to `Needs Human`. A stop
-request ends this until the next build, and the label `no-auto-review` on the PR for good. Review findings are left to
-the review workflow.
+default branch, a workflow failed on its last commit or was cancelled before it ever finished there, or
+`commands.merge_check` fails, the builder gets another turn on it, once no check is running and nothing has happened on
+the PR for 20 minutes. After three such turns in a day the ticket goes to `Needs Human`. A stop request ends this until
+the next build, and the label `no-auto-review` on the PR for good. Review findings are left to the review workflow.
+
+`commands.merge_check` is for what breaks only once two PRs are both merged, such as two migrations with one number: no
+conflict, and each PR's own checks pass. It runs with `sh` in a copy of the PR's files merged with the latest default
+branch, without git history or installed dependencies. When it fails, the builder gets the last 500 characters it printed.
+It must end within 20 seconds, or it is killed and only logged, and it must pass on the default branch, or no PR is held to
+it. It does not block a merge, so a PR merged within minutes of the other still gets through. For migrations numbered
+`0001_name.py`:
+
+```yaml
+commands:
+  merge_check: 'd=$(ls migrations/versions | grep "\.py$" | cut -d_ -f1 | uniq -d); echo "used twice: $d"; test -z "$d"'
+```
+
+When a workflow starts to fail on the default branch with the merge of a PR the agent built, that PR's ticket goes to
+`Needs Human`, and its thread names the run and offers a fix. Runs with another trigger, such as a schedule, do not count.
 
 A build may use 4 GB of memory, its worktree setup included, and a message 2 GB; above that, the kernel kills one of its
 processes. Each turn is killed after three hours. A worktree goes after a day without a run, unless it holds unpublished
@@ -67,7 +82,7 @@ work.
 From the project's main checkout, which is its working directory:
 
 - `.korg.yml`: `linear.team` (required; it refuses other teams' tickets), `linear.agent` (required; the name it goes by,
-  the same as its app in Linear), `planning.hazards` and `commands.worktree_setup`.
+  the same as its app in Linear), `planning.hazards`, `commands.worktree_setup` and `commands.merge_check`.
 - `.mcp.json`: the project's MCP servers, Linear's among them. Its sessions get no others.
 
 From the file `LINEAR_AGENT_SECRETS` names, outside the checkout, one `NAME=value` per line:
@@ -85,9 +100,9 @@ integration does that.
 
 ## Install
 
-It needs Python 3.11 or later, PyYAML or `yq`, `git`, `gh`, a logged-in `claude` and systemd 254 or later, under an account
-without `sudo`. The checkout's `origin` must be an HTTPS address: over SSH, git ignores both tokens and a planner can push.
-Run `gh auth setup-git` once, so that `git` uses the tokens.
+It needs Python 3.11 or later, PyYAML or `yq`, `git` 2.38 or later, `gh`, a logged-in `claude` and systemd 254 or later,
+under an account without `sudo`. The checkout's `origin` must be an HTTPS address: over SSH, git ignores both tokens and a
+planner can push. Run `gh auth setup-git` once, so that `git` uses the tokens.
 
 Its sessions skip permission prompts. The planner's token cannot push or merge; otherwise only the prompt tells a session
 not to merge, deploy or push to the default branch. Back that with `deny` rules in the account's
@@ -122,8 +137,22 @@ not to merge, deploy or push to the default branch. Back that with `deny` rules 
    Cap the slice once, below what the machine can spare: `systemctl --user set-property linear-agent.slice MemoryMax=10G`.
 
 3. Give the port a public HTTPS address, and check that `curl -i -d '{}' <url>` answers 401.
-4. On the app's page in Linear, set that address as the webhook, with the agent session events category. Do this last:
-   subscribing turns on the agent UI at once.
+4. On the app's page in Linear, set that address as the webhook, with the agent session events category. Do this after
+   the steps above: subscribing turns on the agent UI at once.
+5. Have another machine watch it, since it cannot report its own end. A `GET` of the address answers 200, or 503 when the
+   queue has been stuck for ten minutes. A scheduled workflow in the project will do: GitHub emails a failed one to
+   whoever last changed its schedule.
+
+   ```yaml
+   on:
+     schedule:
+       - cron: "17 * * * *"
+   jobs:
+     linear-agent:
+       runs-on: ubuntu-latest
+       steps:
+         - run: curl -fsS -o /dev/null --max-time 20 --retry 5 --retry-delay 30 --retry-all-errors "<url>"
+   ```
 
 Upgrade by checking out the new tag and restarting the unit. A restart interrupts running sessions, and they resume.
 

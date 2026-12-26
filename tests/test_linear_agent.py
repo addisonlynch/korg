@@ -6,6 +6,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from contextlib import closing
 
 import pytest
@@ -566,7 +568,7 @@ def pr_stub(tmp_path, runs=(), **fields):
         "mergeable": "MERGEABLE", "updatedAt": "2020-01-01T00:00:00Z", "state": "OPEN", "mergedAt": None,
     } | fields  # fmt: skip
     runs = [{"databaseId": n, "workflowName": name, "status": "completed" if end else "in_progress", "conclusion": end} for n, (name, end) in enumerate(runs)]
-    write_executable(tmp_path / "stubs/gh", f"""#!/bin/sh\ncase "$*" in "run list --commit abc "*) echo '{json.dumps(runs)}' ;; *) echo '{json.dumps([pr])}' ;; esac\n""")
+    write_executable(tmp_path / "stubs/gh", f"""#!/bin/sh\ncase "$*" in "run list --commit "*) echo '{json.dumps(runs)}' ;; *) echo '{json.dumps([pr])}' ;; esac\n""")
 
 
 def built(tmp_path, db, state="In Review"):
@@ -585,6 +587,8 @@ def built(tmp_path, db, state="In Review"):
         ([("Tests", "failure"), ("Lint", "success"), ("Tests", "success")], {}, "Tests failed (run 0)"),
         ([("Tests", "skipped"), ("Tests", "cancelled"), ("Tests", "timed_out")], {}, "Tests failed (run 2)"),
         ([("Tests", "failure")], {"mergeable": "CONFLICTING"}, "it conflicts with the default branch, Tests failed (run 0)"),
+        ([("Tests", "skipped"), ("Tests", "cancelled")], {}, "Tests was cancelled (run 1)"),
+        ([("Tests", "success"), ("Tests", "cancelled")], {}, None),
         ([("Tests", "success"), ("Tests", "failure")], {}, None),
         ([("Lint", ""), ("Tests", "failure")], {}, None),
         ([("Tests", "failure")], {"labels": [{"name": "no-auto-review"}]}, None),
@@ -605,6 +609,83 @@ def test_pr_that_cannot_be_merged_goes_back_to_its_builder(tmp_path, db, project
         assert linear.said == [("thought", f"The PR cannot be merged yet: {broken}. Fixing that."), ("response", "Fixed.")]
         assert f"The PR cannot be merged: {broken}. Pull its branch first" in option(runs(tmp_path)[0], "-p")
         assert linear.state == "In Review"
+
+
+def add_migration(repo, name):
+    (repo / "migrations").mkdir(exist_ok=True)
+    (repo / "migrations" / name).touch()
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", name], cwd=repo, check=True)
+
+
+@pytest.mark.parametrize(
+    "merged_since, broken",
+    [(["0002_other.py"], True), (["0003_other.py"], False), (["0002_other.py", "0002_third.py"], False)],  # the last breaks main by itself
+)
+def test_pr_that_clashes_with_a_later_merge_goes_back_to_its_builder(tmp_path, db, project, merged_since, broken):
+    _, agent = built(tmp_path, db)
+    origin = tmp_path / "origin"
+    subprocess.run(["git", "checkout", "-qb", "agent/ABC-1"], cwd=origin, check=True)
+    add_migration(origin, "0002_mine.py")
+    head = runner.git("rev-parse", "HEAD", cwd=origin)
+    subprocess.run(["git", "checkout", "-q", "main"], cwd=origin, check=True)
+    check = """commands:\n  merge_check: 'd=$(ls migrations | cut -c1-4 | uniq -d); echo "twice: $d"; test -z "$d"'\n"""
+    (project / ".korg.yml").write_text(check)
+    pr_stub(tmp_path, [("Tests", "success")], headRefOid=head)
+    agent.mend()
+    assert receiver.claim(db) is None
+    for name in merged_since:
+        add_migration(origin, name)
+    agent.mend()
+    job = receiver.claim(db)
+    assert bool(job) == broken
+    if broken:
+        assert json.loads(job["payload"])["instructions"].endswith("twice: 0002")
+
+
+OK, BAD = "success", "failure"
+
+
+@pytest.mark.parametrize(
+    "main_runs, told",  # newest first
+    [
+        ([("Tests", BAD, "abc"), ("Tests", OK, "old")], "Tests (run 1)"),
+        ([("Tests", BAD, "later"), ("Tests", "cancelled", "later"), ("Tests", BAD, "abc"), ("Tests", OK, "old")], "Tests (run 3)"),
+        ([("Tests", BAD, "abc"), ("Lint", BAD, "abc"), ("Lint", OK, "old"), ("Tests", OK, "old")], "Tests (run 1), Lint (run 2)"),
+        ([("Tests", OK, "later"), ("Tests", BAD, "abc"), ("Tests", OK, "old")], None),
+        ([("Tests", BAD, "abc"), ("Tests", BAD, "old"), ("Tests", OK, "older")], None),
+        ([("Tests", BAD, "abc")], None),  # what broke it is out of sight
+        ([("Tests", BAD, "abc"), ("Tests", "", "old"), ("Tests", OK, "older")], None),
+        ([("Tests", BAD, "abc"), ("Lint", "", "abc"), ("Tests", OK, "old")], None),
+    ],
+)
+def test_ticket_whose_merge_broke_the_default_branch_goes_to_the_owner_once(tmp_path, db, project, main_runs, told):
+    linear, agent = built(tmp_path, db, "Done")
+    main_runs = [{"databaseId": n, "workflowName": name, "conclusion": end, "headSha": sha} for n, (name, end, sha) in enumerate(main_runs, 1)]
+    prs = [{"headRefName": branch, "isCrossRepository": False, "mergeCommit": {"oid": sha}} for branch, sha in (("agent/ABC-1", "abc"), ("mine", "old"))]
+    write_executable(tmp_path / "stubs/gh", f"""#!/bin/sh\ncase "$*" in "run list --branch main --event push "*) echo '{json.dumps(main_runs)}' ;; *) echo '{json.dumps(prs)}' ;; esac\n""")
+    agent.watch_default_branch()
+    agent.watch_default_branch()
+    body = f"Since this was merged, these fail on the default branch: {told}."
+    assert linear.said == ([("elicitation", f"{body} Shall I fix that in a new PR?")] if told else [])
+    assert linear.moves == ([("ABC-1", "Needs Human", OWNER)] if told else [])
+    if told:
+        answer(tmp_path, ("On it.", "build", ""))
+        receiver.receive(db, event(action="prompted", body="yes"), OWNER)
+        work_next(agent, db)
+        assert body in option(runs(tmp_path)[0], "-p")
+
+
+def test_health_check_reports_a_stuck_queue(tmp_path):
+    agent = service(tmp_path, FakeLinear())
+    server = receiver.make_server(("127.0.0.1", 0), tmp_path / "agent.db", "secret", OWNER, None, agent.healthy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/"
+    assert urllib.request.urlopen(url).status == 200
+    agent.passed -= runner.HEALTHY_S
+    with pytest.raises(urllib.error.HTTPError, match="503"):
+        urllib.request.urlopen(url)
+    server.shutdown()
 
 
 def test_pr_that_stays_broken_goes_to_the_owner_until_they_answer(tmp_path, db, project):

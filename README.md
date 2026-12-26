@@ -44,6 +44,10 @@ commands:
   # Optional. Run by agent-ticket inside each new local worktree; `{root}` as in test_one. The
   # Linear agent runs it before every build, so it must be safe to repeat.
   worktree_setup: 'ln -sf "{root}/.env" .env && uv sync --locked'
+  # Optional. The Linear agent runs it on each of its open PRs, in a trial merge with the latest
+  # default branch: a check for what only breaks once two PRs are both merged. It gets 20 seconds
+  # and the files alone, with no git history or installed dependencies (docs/linear-agent.md).
+  merge_check: scripts/one-migration-head
 
 rules:
   # What counts as a checkable acceptance criterion and which tests should exist; test-review
