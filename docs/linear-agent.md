@@ -61,9 +61,9 @@ the next build, and the label `no-auto-review` on the PR for good. Review findin
 `commands.merge_check` is for what breaks only once two PRs are both merged, such as two migrations with one number: no
 conflict, and each PR's own checks pass. It runs with `sh` in a copy of the PR's files merged with the latest default
 branch, without git history or installed dependencies. When it fails, the builder gets the last 500 characters it printed.
-It must end within 20 seconds, or it is killed and only logged, and it must pass on the default branch, or no PR is held to
-it. It does not block a merge, so a PR merged within minutes of the other still gets through. For migrations numbered
-`0001_name.py`:
+Keep it to about a second, since the queue waits for it: after 20 it is killed and only logged. It must pass on the default
+branch, or no PR is held to it. It does not block a merge, so a PR merged within minutes of the other still gets through.
+For migrations numbered `0001_name.py`:
 
 ```yaml
 commands:
@@ -71,7 +71,8 @@ commands:
 ```
 
 When a workflow starts to fail on the default branch with the merge of a PR the agent built, that PR's ticket goes to
-`Needs Human`, and its thread names the run and offers a fix. Runs with another trigger, such as a schedule, do not count.
+`Needs Human`, and its thread names the run and offers a fix. When an earlier merge's run was cancelled, that merge can be
+the cause instead. Runs with another trigger, such as a schedule, do not count.
 
 A build may use 4 GB of memory, its worktree setup included, and a message 2 GB; above that, the kernel kills one of its
 processes. Each turn is killed after three hours. A worktree goes after a day without a run, unless it holds unpublished

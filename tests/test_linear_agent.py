@@ -657,11 +657,16 @@ OK, BAD = "success", "failure"
         ([("Tests", BAD, "abc")], None),  # what broke it is out of sight
         ([("Tests", BAD, "abc"), ("Tests", "", "old"), ("Tests", OK, "older")], None),
         ([("Tests", BAD, "abc"), ("Lint", "", "abc"), ("Tests", OK, "old")], None),
+        ([("Tests", BAD, "abc"), ("Deploy", None, "abc"), ("Tests", OK, "old")], "Tests (run 1)"),
     ],
 )
 def test_ticket_whose_merge_broke_the_default_branch_goes_to_the_owner_once(tmp_path, db, project, main_runs, told):
     linear, agent = built(tmp_path, db, "Done")
-    main_runs = [{"databaseId": n, "workflowName": name, "conclusion": end, "headSha": sha} for n, (name, end, sha) in enumerate(main_runs, 1)]
+    status = {"": "in_progress", None: "waiting"}
+    main_runs = [
+        {"databaseId": n, "workflowName": name, "status": status.get(end, "completed"), "conclusion": end or "", "headSha": sha}
+        for n, (name, end, sha) in enumerate(main_runs, 1)
+    ]
     prs = [{"headRefName": branch, "isCrossRepository": False, "mergeCommit": {"oid": sha}} for branch, sha in (("agent/ABC-1", "abc"), ("mine", "old"))]
     write_executable(tmp_path / "stubs/gh", f"""#!/bin/sh\ncase "$*" in "run list --branch main --event push "*) echo '{json.dumps(main_runs)}' ;; *) echo '{json.dumps(prs)}' ;; esac\n""")
     agent.watch_default_branch()
@@ -676,7 +681,17 @@ def test_ticket_whose_merge_broke_the_default_branch_goes_to_the_owner_once(tmp_
         assert body in option(runs(tmp_path)[0], "-p")
 
 
-def test_health_check_reports_a_stuck_queue(tmp_path):
+def test_check_that_hangs_is_ended_with_what_it_started(tmp_path, db, project, monkeypatch):
+    agent, run = service(tmp_path, FakeLinear()), subprocess.run
+    shorter = lambda command, **options: run(["timeout", "1", *command[2:]] if command[0] == "timeout" else command, **options)  # noqa: E731
+    monkeypatch.setattr(runner.subprocess, "run", shorter)
+    started = time.time()
+    with pytest.raises(RuntimeError, match="took more than"):
+        agent.failure("sleep 30 & sleep 30", "origin/HEAD")
+    assert time.time() - started < 15  # a child left running would hold the output open
+
+
+def test_health_check_reports_a_stuck_queue(tmp_path, db, project, monkeypatch):
     agent = service(tmp_path, FakeLinear())
     server = receiver.make_server(("127.0.0.1", 0), tmp_path / "agent.db", "secret", OWNER, None, agent.healthy)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -685,6 +700,10 @@ def test_health_check_reports_a_stuck_queue(tmp_path):
     agent.passed -= runner.HEALTHY_S
     with pytest.raises(urllib.error.HTTPError, match="503"):
         urllib.request.urlopen(url)
+    monkeypatch.setattr(runner.time, "sleep", lambda _: sys.exit())  # ends the loop after one pass
+    with pytest.raises(SystemExit):
+        agent.loop()
+    assert urllib.request.urlopen(url).status == 200
     server.shutdown()
 
 

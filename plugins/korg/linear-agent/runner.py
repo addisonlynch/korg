@@ -315,8 +315,13 @@ class Runner:
         """What `commands.merge_check` finds in the PR merged with the default branch, which can have moved since its checks ran."""
         if not (check := config("commands.merge_check")):
             return ""
-        with self.worktrees:  # two fetches at once fail, and one of them can be a build's
+        # Two fetches at once fail, and one can be a build's. That one has no time limit, and this thread must not wait for it.
+        if not self.worktrees.acquire(timeout=20):
+            raise RuntimeError("a build is still preparing its worktree")
+        try:
             output(["git", "fetch", "origin"], timeout=20)
+        finally:
+            self.worktrees.release()
         if not (said := self.failure(check, git("merge-tree", "--write-tree", "origin/HEAD", head))):
             return ""
         if self.failure(check, "origin/HEAD"):
@@ -331,13 +336,16 @@ class Runner:
             files.mkdir()
             git("archive", f"--output={archive}", tree)
             output(["tar", "-xf", archive, "-C", files])
-            done = subprocess.run(["sh", "-c", check], cwd=files, capture_output=True, text=True, timeout=20)
+            # `timeout` ends what the check started too, and exits with 124.
+            done = subprocess.run(["timeout", "20", "sh", "-c", check], cwd=files, capture_output=True, text=True)
+        if done.returncode == 124:
+            raise RuntimeError(f"`{check}` took more than 20 seconds")
         return done.returncode and ((done.stdout + done.stderr).strip()[-500:] or f"exit {done.returncode}")
 
     def watch_default_branch(self):
         """Give the owner each ticket whose merge made a workflow start to fail on the default branch."""
         branch = git("rev-parse", "--abbrev-ref", "origin/HEAD").removeprefix("origin/")
-        fields = "databaseId,workflowName,conclusion,headSha"
+        fields = "databaseId,workflowName,status,conclusion,headSha"
         command = ["gh", "run", "list", "--branch", branch, "--event", "push", "--limit", "100", "--json", fields]
         runs = json.loads(output(command, timeout=20))
         broke = {}  # by workflow: its first failure since a success, or None after a success
@@ -349,7 +357,7 @@ class Runner:
                 broke.pop(name, None)
             elif run["conclusion"] in FAILED and name in broke:
                 broke[name] = broke[name] or run
-        going = {run["headSha"] for run in runs if not run["conclusion"]}
+        going = {run["headSha"] for run in runs if run["status"] not in ("completed", "waiting")}  # waiting: for someone's approval
         for sha in {run["headSha"] for run in broke.values() if run} - going:
             if not self.sql("select 1 from events where key = ?", f"broke:{sha}"):
                 try:
@@ -367,8 +375,15 @@ class Runner:
                 return
             sid, body = self.thread(ticket), f"Since this was merged, these fail on the default branch: {failed}."
             self.settle(self.session(sid), "Needs Human", ("In Review", "Done"))
-            self.linear.post_activity(sid, {"type": "elicitation", "body": f"{body} Shall I fix that in a new PR?"})
+            try:
+                self.linear.post_activity(sid, {"type": "elicitation", "body": f"{body} Shall I fix that in a new PR?"})
+            except RuntimeError:
+                log.exception("could not say in session %s that %s broke the default branch", sid, ticket)  # its thread was deleted
             # The planner reads it with the owner's answer.
+            body += (
+                " Its PR is merged, and the builder of a new one reads only the ticket: before you set next to \"build\", write"
+                " what to fix into the ticket, and that the work starts from the latest default branch."
+            )
             self.sql("update builders set report = coalesce(report || char(10, 10), '') || ? where ticket = ?", body, ticket)
         self.sql("insert into events values (?)", f"broke:{sha}")
 
