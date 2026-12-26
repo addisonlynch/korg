@@ -96,8 +96,9 @@ moved.
 2. Tell <owner> what it gains and what it loses in the plan's product terms, which gains are bench
    only, and every open condition under Before it ships.
 3. Write `NEXT-ROUNDS.md`: what each shelved idea had, why it stopped, and what was not tried.
-4. Commit the records, then <how records leave the machine>. The result ships from its own session,
-   by section 7.
+4. Commit the records, then <how records leave the machine>. Then <where session transcripts go, after
+   a scan finds no credential in them; or that they stay>. The result ships from its own session, by
+   section 7.
 
 ## 6. Start unattended
 

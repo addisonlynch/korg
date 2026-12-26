@@ -17,7 +17,7 @@ is missing, or it leaves out one of these, stop and say what is missing; never g
 - the directory loops live in, outside the project's checkout, and on which machine;
 - the CPU and memory a loop may use, and what else runs there;
 - what a loop never touches: production, networks, credentials;
-- where records are pushed or copied, off the machine.
+- where records are pushed or copied, off the machine, and whether session transcripts go too.
 
 It may also name a read-only way to production's records, how to reach the owner while a loop
 runs, an account for experiments, and say what to measure for goals the project expects and what
