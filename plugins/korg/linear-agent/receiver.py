@@ -260,7 +260,7 @@ class Linear:
                 )
 
 
-def make_server(address, db_path, secret, owner, linear):
+def make_server(address, db_path, secret, owner, linear, healthy):
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
 
@@ -268,6 +268,10 @@ def make_server(address, db_path, secret, owner, linear):
             self.send_response(status)
             self.send_header("Content-Length", "0")
             self.end_headers()
+
+        def do_GET(self):
+            """For a monitor on another machine: this thread answers even when the queue loop is stuck."""
+            self.answer(200 if healthy() else 503)
 
         def do_POST(self):
             length = self.headers.get("Content-Length", "")
