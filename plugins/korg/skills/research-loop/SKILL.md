@@ -6,13 +6,12 @@ description: Set up a long-running agent loop that improves one measured number 
 # Research loop
 
 Set up a folder from which a lead session can run experiments for days, and stop there: no
-experiment, no scheduled job, no change to the project. The goal is the skill's argument. With
-none, ask for it.
+experiment, no scheduled job, and no change to the project but its environment file, when that is
+missing or incomplete. The goal is the skill's argument. With none, ask for it.
 
 Names like `research.environment` are keys of the project's `.korg.yml`; `korg-config <key>`
 prints one. Relative paths in it are from the project root, and a leading `~` is expanded.
-`research.environment` names the project's file on where loops run. If the key is unset, the file
-is missing, or it leaves out one of these, stop and say what is missing; never guess a boundary:
+`research.environment` names the project's file on where loops run. It says:
 
 - the directory loops live in, outside the project's checkout, and on which machine;
 - the CPU and memory a loop may use, and what else runs there;
@@ -22,6 +21,18 @@ is missing, or it leaves out one of these, stop and say what is missing; never g
 It may also name a read-only way to production's records, how to reach the owner while a loop
 runs, an account for experiments, and say what to measure for goals the project expects and what
 misleads there. Its boundaries go into every plan and win over this skill.
+
+If the key is unset, the file is missing, or it leaves out one of the four, settle that
+once Step 1 shows the loop fits, before Step 2 measures anything:
+
+1. Ask the user for what is missing, one question at a time, each with an answer proposed from the
+   project's rules and the machine itself. Never guess a boundary: with nobody there to answer,
+   stop and say what is missing.
+2. Write the answers to the file the key names, or to `.korg/research-loop.md` when it is unset. If
+   the user already has a file that says this for the same machine, point the key at that one, or
+   have the project's file name it and hold only what is the project's own.
+3. Add the key to `.korg.yml`, creating it if needed. Show the user both files, wait for their
+   approval, and leave the commit to them.
 
 The **owner** is the user. The **lead** is the session that runs the loop later, from the loop
 folder's files alone. It starts a fresh **experimenter** and a fresh **reviewer** for each change.

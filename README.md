@@ -95,7 +95,7 @@ agent:
   # Optional. Project-specific steps agent-ticket follows where each says it applies: a skill to
   # load for a ticket label, how to capture evidence, a nudge to post after the PR opens.
   extensions: .korg/agent-ticket.md
-# Research loops. Required by research-loop.
+# Research loops. research-loop asks for this and writes it when it is missing.
 research:
   # Where loops live and on which machine, the CPU and memory they may use, what they never
   # touch, and where their records are copied.
