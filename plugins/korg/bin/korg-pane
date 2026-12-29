@@ -5,7 +5,8 @@
 #
 # Usage:   korg-pane start <label> <brief file> [claude options...]
 #                                      open a pane beside this one, in this directory, without
-#                                      taking focus; prints the pane's id
+#                                      taking focus; prints the pane's id. The worker may read the
+#                                      brief and write `report.md` beside it without asking
 #          korg-pane wait <pane> [--after <time>|silent]
 #                                      return when the worker's turn ends or it needs the user.
 #                                      --after: the user knows of the block printed with that time,
@@ -54,10 +55,14 @@ if [ "$mode" = start ]; then
   else
     echo "korg-pane: no user systemd here, so the worker has no memory limit" >&2
   fi
+  # The two may be outside the project, where a worker has to ask. Not --add-dir: for a directory
+  # Claude Code has not seen, that opens a trust prompt before the worker starts.
+  allow=$(jq -nc --arg brief "$brief" --arg report "$(dirname "$brief")/report.md" \
+    '{permissions: {allow: ["Read(/\($brief))", "Read(/\($report))", "Edit(/\($report))"]}}')
   # The prompt comes first: an option that takes a list would swallow it.
   out=$(rex run -s "$REX_BLOCK" -b "$REX_BLOCK" --split=right --focus=false --keep-open --json \
     --cwd "$PWD" --label "$label" -- \
-    ${limit[@]+"${limit[@]}"} claude "Read $brief and do what it says." --name "$label" "$@") || exit 2
+    ${limit[@]+"${limit[@]}"} claude "Read $brief and do what it says." --name "$label" --settings "$allow" "$@") || exit 2
   jq -re '.block_ids[0]' <<<"$out" || { echo "korg-pane: rex named no pane: $out" >&2; exit 2; }
   exit
 fi

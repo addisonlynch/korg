@@ -46,6 +46,18 @@ def test_start_opens_a_pane_beside_the_caller_and_prints_its_id(tmp_path: Path) 
     command = argv[argv.index("--") + 1 :]
     assert command[:2] == ["claude", f"Read {tmp_path / 'brief.md'} and do what it says."]
     assert command[-2:] == ["--model", "opus"]
+    # Only these two files, not their directory: a brief may sit in the project's root.
+    report = tmp_path / "report.md"
+    allowed = json.loads(command[command.index("--settings") + 1])["permissions"]["allow"]
+    assert allowed == [f"Read(/{tmp_path / 'brief.md'})", f"Read(/{report})", f"Edit(/{report})"]
+
+
+@pytest.mark.parametrize(("out", "code"), [("", 3), ("{}", 0)])
+def test_start_fails_when_rex_opens_no_pane(tmp_path: Path, out: str, code: int) -> None:
+    (tmp_path / "brief.md").write_text("do it")
+    r, _ = _run(tmp_path, ["start", "ABC-1", "brief.md"], out=out, code=code)
+    assert r.returncode == 2
+    assert "block:" not in r.stdout
 
 
 def test_start_limits_the_worker_s_memory_where_systemd_runs(tmp_path: Path) -> None:
