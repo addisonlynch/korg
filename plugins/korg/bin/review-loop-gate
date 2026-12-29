@@ -112,7 +112,7 @@ fi
 round=$((rounds + 1))
 if ! grep -qxF -- "$head_sha" <<<"$marked"; then
   author=$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -X POST --jq '.user.login' \
-    -f body="🔁 Review loop round $round of $MAX_ROUNDS on ${head_sha:0:7}.
+    -f body="🔁 Fix round $round of $MAX_ROUNDS started on \`${head_sha:0:7}\`.
 
 <!-- ${GITHUB_REPOSITORY#*/}:review-loop-round:$head_sha -->") \
     || { echo "::error::could not record round $round on PR #$pr"; exit 1; }

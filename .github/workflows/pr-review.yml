@@ -149,7 +149,10 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           .korg-harness/plugins/korg/bin/pr-comment-once "$PR" "workflow-file-review" \
-            "This PR modifies the workflow that starts the review, so the review bot cannot run on it. A human needs to review it: submitting your review is what completes the agent-review check."
+            "> [!IMPORTANT]
+          > **This PR needs your review.** It changes the workflow that starts the review bot, so the bot cannot run on it.
+          >
+          > **Next:** the project's human reviewer approves, which passes the \`agent-review\` check, or requests changes, which fails it."
       # Exports LINEAR_API_KEY so CI speaks to Linear as the app actor, never as the human, and
       # its assignments and mentions notify them. Gated behind the scope check so a rotated
       # secret or a Linear outage cannot stop the human-handoff comment above. Best-effort:

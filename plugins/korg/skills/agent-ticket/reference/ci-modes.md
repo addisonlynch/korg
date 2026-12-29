@@ -27,8 +27,8 @@ enforces the cap and escalates. A respond round never writes Linear.
 `**Implementation notes**` comment, and CI status. A human comment scopes the round when it says
 something specific; otherwise (and always on loop rounds) address every actionable review comment:
 an explicit "change X to Y", "this is wrong" or "missing Y", or a `pr-review` `[blocker]`/`[fix
-here]`. Skip `[nit]`, `[late]` and `consider`/`might want to` prose: only blocking severities
-gate the check.
+here]`. Skip `[nit]`, `consider`/`might want to` prose, and any finding that ends "Missed in an
+earlier review, so it does not block this PR.": none of them gates the check.
 A merge conflict or a red check is a normal fix (merge the default branch and resolve; or `gh run
 view <run-id> --log-failed` and fix), **except** the `agent-review` check and the
 `review / claude-review` job. `agent-review` is red by design when the verdict has findings, and
@@ -53,6 +53,29 @@ marker that ends the loop on this head.
 
 Do the same when a finding needs an edit under `.github/workflows/`, naming the finding: the app
 token cannot push workflow files.
+
+When the round ends without a push, its PR comment leads with the outcome and what the owner does
+next (drop the number on a human-triggered round):
+
+```markdown
+### ⚠️ Fix round <N>: <outcome, e.g. no code changed>
+
+<why, in one or two sentences>
+
+#### To unblock
+
+<the steps, naming the command, file or label>
+
+<details>
+<summary>What was checked</summary>
+
+<the rest>
+
+</details>
+```
+
+Use ✅ when nothing is left for the owner, and leave out **To unblock** then. Several findings that
+need a reason each go in a table above the details, one row per finding.
 
 Commit and push with `/korg:commit "Address review"` (never a raw `git commit`, never
 `--quick`). It runs every check however small the fix, deslop's three reviewers included, each as

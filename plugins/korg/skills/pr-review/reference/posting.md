@@ -18,12 +18,16 @@ Post one `gh api` call per finding:
 ```
 gh api repos/{REPO}/pulls/{PR_NUMBER}/comments \
   -X POST \
-  -f body="[fix here] comment text" \
+  -f body='<comment, in the format under Comment style>' \
   -f path="relative/path/to/file.py" \
   -F line=42 \
   -f side="RIGHT" \
-  -f commit_id="$HEAD_SHA"
+  -f commit_id="$HEAD_SHA" \
+  --jq .html_url
 ```
+It prints the comment's URL, which the summary's findings table links to. Single-quote every body,
+here and in step 5, and write an apostrophe as `'\''`: in double quotes the shell runs a code span
+as a command.
 For multi-line comments, also pass `-F start_line=38 -f start_side="RIGHT"`. Always use
 `side="RIGHT"` (new-file side of the diff).
 
@@ -47,10 +51,13 @@ note at the top that inline posting failed.
      nothing is broken, lost or false. A small defect or a misleading name or comment is
      `[fix here]`. Whitespace, quotes, import order, and anything a linter handles stay out of
      findings entirely.
-   - `[late]`: a real finding on code unchanged since the prior round, posted without gating
-     (`reference/round-memory.md`).
-3. If the same class of issue appears more than 3 times, flag the first 2–3 inline and note
-   "similar issues at <files/lines>" in the summary. Total inline comments should rarely exceed ~15.
+   A `[blocker]` or `[fix here]` that `reference/round-memory.md` finds inadmissible at a gating
+   severity keeps its label and ends with this line, the **missed-earlier note**, verbatim:
+   `<sub>Missed in an earlier review, so it does not block this PR.</sub>`
+   Step 7, the fix round and `review-loop-escalate` all recognize the finding by that text.
+3. If the same class of issue appears more than 3 times, flag the first 2–3 inline and name
+   the other files and lines in that finding's row of the summary table. Total inline comments
+   should rarely exceed ~15.
 4. Never skip a finding or downgrade it to `[nit]` because confirming it needs code outside the
    diff: a PR whose last round has only nits merges with them unfixed. `[follow-up]` requires a
    verified finding.
@@ -71,8 +78,7 @@ note at the top that inline posting failed.
    and re-run the plain form under the ambient App token, which 403s.
    The script may also print a `CI_NOTE: skipped review — <check>` line. A reviewer bot that
    skipped still reports its check green (some skip bot-authored PRs outright), so a named check
-   is **not** a passing check: leave it out of the count and never cite it as a reviewer. It is
-   a note, not a gate: a skipped reviewer alone does not fail the verdict.
+   is **not** a passing check: never cite it as a reviewer. It is a note, not a gate: a skipped reviewer alone does not fail the verdict.
    On the CI path the script's **last line is the verdict; read it, do not infer one**:
    `CI_STATUS: readable` means the rows above ARE the CI signal, and `CI_STATUS: unreadable`
    means no rows came back at all. Only `unreadable` makes CI UNREADABLE: say so in the summary
@@ -103,57 +109,94 @@ note at the top that inline posting failed.
 
    Then submit:
    ```
-   gh pr review {PR_NUMBER} --repo {REPO} --comment --body "<summary>"
+   gh pr review {PR_NUMBER} --repo {REPO} --comment --body '<summary>'
    ```
-   The summary is a **header, not findings**. Format:
-   - **First line, bold:** label counts, e.g. `**1 blocker, 2 fix-here, 1 follow-up**` or
-     `**No blocking issues found.**`
-   - **Second line:** each subagent's raw finding count plus the posted total, e.g.
-     `reviewers: fitness 1, correctness 6, altitude 2 (9 raw, 7 posted)`. When the fitness
-     reviewer was skipped, say so in its slot:
-     `reviewers: fitness skipped (no ticket), correctness 6, altitude 2 (8 raw, 7 posted)`. Raw
-     must be ≥ posted (dedup and round memory only ever drop findings).
-   - **Third line:** the CI status you just read, naming any check that is not passing, e.g.
-     `CI: all 4 checks pass` / `CI: backend FAIL, frontend pass, 2 pending`. Pending is a real
-     answer: report it as pending, a third value distinct from pass and fail.
-   - **Fourth line, present only when evidence is missing:** `Evidence: missing <type> (need
-     <what>)` per the evidence-presence check. A satisfied, exempt, unmatched or unconfigured
-     check produces no line: the summary has no `Evidence: present` form.
-   - **Fifth line, present only when the provenance check hit:** `Provenance: <what was
-     bypassed>` per the provenance check in `SKILL.md`. A clean provenance read produces no
-     line: the summary has no `Provenance: clean` form.
-   - **Sixth line, present only when the altitude reviewer returned a `[criteria]` note:**
-     `Criteria: over-specified: <criterion>, reachable with <the smaller shape>` per its roster
-     entry in `reference/fan-out.md`. **Never gating**: unlike the evidence and provenance lines,
-     this one does not affect the verdict. Only the human can amend a ticket, so it is
+   The summary answers, in order: is this PR blocked, why, and what does the reader do next.
+   Use this layout and leave out every section that has nothing in it:
+
+   ```markdown
+   ### 🔴 Changes needed: 2 fix-here, 1 blocking
+
+   <at most one sentence of context the table does not give>
+
+   | Severity | Finding | Where |
+   |:--|:--|:--|
+   | 🔴 **fix here** | [<the comment's title>](<comment URL>) | `queries.ts:796` |
+   | 🔴 **fix here** | [<title>](<comment URL>)<br><sub>Missed in an earlier review, so it does not block this PR.</sub> | `scheduling.py:100` |
+
+   #### To unblock
+
+   1. <a step, naming the command, file or label>
+
+   #### You need to do
+
+   These need a person and do not block this check.
+
+   | Action | Detail |
+   |:--|:--|
+   | **<what to do>** | <the value, setting or expected result> |
+
+   <details>
+   <summary>Review details</summary>
+
+   - **Reviewers:** fitness 1, correctness 6, altitude 2 (9 raw, 7 posted)
+
+   </details>
+
+   <sub>Reviewed `<short head SHA>`</sub>
+   ```
+
+   - **Heading:** the verdict step 7 publishes, in one of these forms:
+     - A finding gates: `### 🔴 Changes needed: 1 blocker, 2 fix-here`, counting only blockers and
+       fix-heres. When some carry the missed-earlier note, add how many gate: `, 1 blocking`.
+     - No finding gates but something else does: `### 🔴 Blocked: <what is wrong>`, e.g.
+       `Blocked: full security review not run`, then "No code problems found." when that is true.
+     - Clean: `### ✅ No blocking issues`, or, when a finding carries the missed-earlier note,
+       `### ✅ Not blocked: 1 fix-here missed in an earlier review`.
+   - **Findings table:** one row per inline comment, most severe first: 🔴 **blocker**,
+     🔴 **fix here**, 🔵 **follow-up**, 🟡 **nit**.
+   - **To unblock:** present when anything other than a finding fails the verdict. Say what
+     failed in plain words, then the steps that clear it:
+     - Missing evidence: the type, its `need`, and that the output goes in the PR body's
+       `## Evidence` section.
+     - A gate bypass (the provenance check): name what was skipped, then: run that gate on this
+       head, replace the text that admits the bypass with that run's result, and remove and re-add
+       `needs-review`.
+     - Failing CI: name each failing check "on `<short head SHA>`", and say to fix it and
+       push, then add `needs-review` if no new review starts.
+     - Unreadable CI: say its status could not be read, and to remove and re-add `needs-review`.
+   - **CI appears only when it fails the verdict.** Leave passing, pending and skipped checks out:
+     the summary is a snapshot, and GitHub shows their live status beside it.
+   - **You need to do:** one row per `[unmet-human]` note, present only when the fitness reviewer
+     returned one. **Never gating**: a criterion only a human can meet is the owner's to meet, not
+     a fix round's. Before submitting the summary, tell the owner on the ticket: read its comments
+     with the Linear MCP's `list_comments`, and unless one already starts with `Action needed on`,
+     post one with `save_comment` that starts `Action needed on <PR URL>:`, mentions the Linear
+     user `korg-config linear.owner` names, and quotes each criterion. With `linear.owner` unset,
+     skip the comment and say so under this table.
+   - **The ticket could ask for less:** when the altitude reviewer returned a `[criteria]` note,
+     one line after the tables: `**The ticket could ask for less:** <criterion> is reachable with
+     <the smaller shape>.` **Never gating**: only the human can amend a ticket, so it is
      information for them, not work for a fix round.
-   - **Seventh line, present only when the fitness reviewer returned an `[unmet-human]` note:**
-     `Unmet (human): <criterion>`, one line per note. **Never gating**, like the criteria line:
-     a criterion only a human can meet is the owner's to meet, not a fix round's. Before
-     submitting the summary, tell the owner on the ticket: read its comments with the Linear
-     MCP's `list_comments`, and unless one already starts with `Unmet (human)`, post one with
-     `save_comment` that starts `Unmet (human) on <PR URL>:`, mentions the Linear user
-     `korg-config linear.owner` names, and quotes each criterion. With `linear.owner` unset,
-     skip the comment and say so in the summary's theme sentence.
-   - **Then at most one sentence** on overall theme (e.g. "Migration looks safe; one missing
-     index flagged inline."). Note here when findings were dropped by round memory.
-   - All actual findings, including lists of affected items, files and line numbers, live in
-     inline comments on the relevant line; the summary carries zero findings.
+   - **Review details:** each reviewer's raw finding count plus the posted total. Raw must be ≥
+     posted (dedup and round memory only ever drop findings). When the fitness reviewer was
+     skipped, say so in its slot: `fitness skipped (no ticket)`. Add a bullet for findings round
+     memory dropped, and why.
 6. Submit as a comment review only; approving and requesting changes are the human's actions.
 7. **Close the `agent-review` check run with your verdict.** The workflow opened it before you
    started and put its id in the `CHECK_RUN_ID` env var. Check-run writes are GitHub-App-only:
    no `gh api` call under a user token can set this check, so a wedged check is re-run (re-add
-   `needs-review` or push a commit), never hand-greened. Clean means you posted **no `[blocker]`
-   and no `[fix here]`** findings, **no CI check was failing** when you read it in step 5, the
-   evidence-presence check found nothing missing, **and** the provenance check found no bypass
-   admission; `[nit]`, `[late]` and `[follow-up]` still count as clean. Severity is assigned
-   when you write the finding, and only blocking severities gate.
+   `needs-review` or push a commit), never hand-greened. Clean means every `[blocker]`
+   and `[fix here]` you posted carries the missed-earlier note, **no CI check was failing** when
+   you read it in step 5, the evidence-presence check found nothing missing, **and** the
+   provenance check found no bypass admission. `[nit]` and `[follow-up]` never gate. Severity is
+   assigned when you write the finding.
    A **failing** CI check, an `unreadable` CI read (step 5), missing evidence, and an admitted
    gate bypass (the provenance check) each force the failure verdict, whatever the diff looks
    like.
    **Pending CI stays compatible with a clean verdict**: the bot fires the moment the PR opens,
    so CI is usually still running underneath it, and a pending-fails rule would leave every
-   agent PR red. The summary reports the pending status and GitHub shows the human the result.
+   agent PR red.
    - First re-read the head SHA: `gh pr view {PR_NUMBER} --repo {REPO} --json headRefOid -q '.headRefOid'`.
      If it no longer matches the SHA from workflow step 1, a push landed mid-review: **leave the
      check open and skip closing it**, because closing it would vouch for a commit you never
@@ -168,12 +211,11 @@ note at the top that inline posting failed.
    local/interactive run (no `CHECK_RUN_ID`) it prints a note and exits 0, so you always run
    it and never need to probe the environment first.
 
-   `<summary>` is one or two lines: the label counts, the CI line, and the evidence and
-   provenance lines when they exist. These are the same facts as the review summary's header,
-   so the check is readable without opening the review, including why a summary-only gate
-   failed it. On agent PRs a failure verdict mechanically triggers the capped fix loop (3
-   rounds, then escalation), so label severities deliberately: every `[fix here]` costs a
-   fix round, and a preference is a `[nit]`.
+   `<summary>` is one or two plain sentences with no code spans: the review summary's heading
+   without its marker, and on a failure what clears it (fix the findings, or the **To unblock**
+   steps). On agent PRs a failure verdict mechanically triggers the capped fix loop (3 rounds,
+   then escalation), so label severities deliberately: every gating `[fix here]` costs a fix
+   round, and a preference is a `[nit]`.
 
    `gh pr checks` is the sole **CI** signal for this verdict: settle the CI leg from that
    output alone, leaving test execution to CI (findings, evidence, and provenance gate the
@@ -189,8 +231,17 @@ note at the top that inline posting failed.
    The human reads your review and decides: merge, request a fix round, fix it themselves, or
    close. This runs the same for agent PRs and human PRs.
 
-**Comment style:**
-Good: `[fix here] requests.get is sync; this route is async. Use httpx.AsyncClient or run in a thread.`
-Bad: `[fix here] I noticed you're using requests here. While requests is a great library, in async contexts it can sometimes cause issues with the event loop...`
-One or two sentences. State the problem. Optionally name the fix. Nothing else: preamble,
-apology, and lecture all stay out.
+**Comment style:** a bold first line with the marker, the label and a short title that states the
+problem; one or two sentences on what goes wrong and when; then the fix on its own line. Nothing
+else: preamble, apology, and lecture all stay out.
+
+```markdown
+**🔴 [fix here] `requests.get` blocks the event loop**
+
+This route is async and `requests` is sync, so one slow call stalls every other request.
+
+**Fix:** use `httpx.AsyncClient`, or run the call in a thread.
+```
+
+Markers: 🔴 `[blocker]` and `[fix here]`, 🔵 `[follow-up]`, 🟡 `[nit]`. A nit's last line starts
+`**Optional fix:**`.

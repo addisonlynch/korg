@@ -50,29 +50,42 @@ r=$(jq -cs '[.[] | [.[]? | select(.type=="result")] | last // empty]
   "${logs[@]}" 2>/dev/null || true)
 if [ -z "$r" ]; then echo "no result event in ${logs[*]}; skipping cost comment"; exit 0; fi
 
-sessions=$(jq -r '.sessions'              <<<"$r")
 cost=$(jq -r '.total_cost_usd // empty'   <<<"$r")
-turns=$(jq -r '.num_turns // empty'       <<<"$r")
 dur_ms=$(jq -r '.duration_ms // empty'    <<<"$r")
-in_tok=$(jq -r '.usage.input_tokens // empty'   <<<"$r")
-out_tok=$(jq -r '.usage.output_tokens // empty' <<<"$r")
-cache_create=$(jq -r '.usage.cache_creation_input_tokens // empty' <<<"$r")
-cache_read=$(jq -r '.usage.cache_read_input_tokens // empty'       <<<"$r")
+usage_row=$(jq -r 'def commas: tostring | if length > 3 then (.[:-3] | commas) + "," + .[-3:] else . end;
+  [.sessions, .num_turns, .usage.input_tokens, .usage.output_tokens,
+   .usage.cache_creation_input_tokens, .usage.cache_read_input_tokens]
+  | map(if . == null then "?" else commas end) | "| " + join(" | ") + " |"' <<<"$r")
+
+case "$PHASE" in
+  implementer)  label="Implementation" ;;
+  reviewer)     label="Review" ;;
+  responder)    label="Fix round" ;;
+  responder*)   label="Fix${PHASE#responder}" ;;
+  *)            label="$PHASE" ;;
+esac
 
 dur=""
-if [ -n "$dur_ms" ]; then s=$((dur_ms / 1000)); dur="$((s / 60))m $((s % 60))s"; fi
-
-cost_str="n/a"
-if [ -n "$cost" ]; then
-  cost_str="\$$(awk -v c="$cost" 'BEGIN{printf "%.2f", c}') (API-equivalent estimate)"
+if [ -n "$dur_ms" ]; then
+  s=$((dur_ms / 1000)); dur="$((s % 60))s"
+  [ "$s" -lt 60 ] || dur="$((s / 60))m $dur"
 fi
 
-body="🤖 **Agent run cost — ${PHASE}**
-- Model: \`${MODEL}\`$([ "$sessions" -le 1 ] || printf '\n- Sessions: %s, figures summed across them' "$sessions")
-- Tokens: ${in_tok:-?} in / ${out_tok:-?} out
-- Cache: ${cache_create:-?} created / ${cache_read:-?} read
-- Turns: ${turns:-?}${dur:+ · Duration: $dur}
-- Cost-equivalent: ${cost_str}"
+cost_str="cost unknown"
+if [ -n "$cost" ]; then
+  cost_str="about \$$(awk -v c="$cost" 'BEGIN{printf "%.2f", c}') at API prices"
+fi
+
+body="🤖 **${label}:** ${cost_str} · \`${MODEL}\`${dur:+ · $dur}
+
+<details>
+<summary>Usage</summary>
+
+| Sessions | Turns | Tokens in | Tokens out | Cache created | Cache read |
+|--:|--:|--:|--:|--:|--:|
+${usage_row}
+
+</details>"
 
 if [ "$PHASE" = implementer ]; then
   c=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \

@@ -40,7 +40,7 @@ def test_implementer_cost_is_appended_to_the_notes(tmp_path: Path) -> None:
     result, _, posted, patch = _run(tmp_path, "implementer", [OLDER_NOTES, HUMAN_NOTES, NOTES])
     assert result.returncode == 0
     assert "issues/comments/42" in patch and "stale" not in patch
-    assert "- a decision" in patch and "Agent run cost — implementer" in patch and "$1.23" in patch
+    assert "- a decision" in patch and "**Implementation:** about" in patch and "$1.23" in patch
     assert not posted
 
 
@@ -81,7 +81,19 @@ def test_several_logs_sum_into_one_comment(tmp_path: Path) -> None:
     result = run("post-cost-comment", ["5", "reviewer", "opus", "", *logs, missing], stubs, env)
     assert result.returncode == 0
     body = json.loads((stubs / "curl_args").read_text().split(" -d ", 1)[1])["body"]
-    assert "$1.75" in body
-    assert "Tokens: 30 in / 15 out" in body
-    assert "Turns: 6 · Duration: 1m 30s" in body
-    assert "Sessions: 3" in body
+    assert "**Review:** about $1.75 at API prices · `opus` · 1m 30s" in body
+    # Sessions, turns, tokens in and out, cache created and read (absent from these logs).
+    assert "| 3 | 6 | 30 | 15 | ? | ? |" in body
+
+
+def test_a_fix_round_is_named_and_large_counts_are_grouped(tmp_path: Path) -> None:
+    stubs = stub_dir(tmp_path, {"gh": GH_STUB, "curl": CURL_STUB})
+    log = tmp_path / "log.json"
+    log.write_text(json.dumps([{"type": "result", "total_cost_usd": 0.54, "num_turns": 10, "duration_ms": 30000,
+                                "usage": {"input_tokens": 14, "output_tokens": 2746,
+                                          "cache_read_input_tokens": 1334312}}]))
+    env = {"GH_TOKEN": "t", "GITHUB_REPOSITORY": "o/r"}
+    run("post-cost-comment", ["5", "responder round 1", "opus", str(log)], stubs, env)
+    body = json.loads((stubs / "curl_args").read_text().split(" -d ", 1)[1])["body"]
+    assert "**Fix round 1:** about $0.54 at API prices · `opus` · 30s" in body
+    assert "| 1 | 10 | 14 | 2,746 | ? | 1,334,312 |" in body
