@@ -141,6 +141,11 @@ frontmatter and fills `consumed_by` with the parent ticket.
 | `/korg:research-loop` | Set up a long-running loop of experiments on one measured number: plan, scorer that catches planted faults, ledger, runbook. Stops before the first experiment |
 | `/korg:groom-backlog` | Triage the backlog: stale, stuck, unready, mislabelled and duplicate tickets, and queue the ones whose blockers are done |
 
+In a [Rex](https://www.superlogical.com/rex/docs/what-is-rex) terminal, `/korg:agent-ticket` builds
+each child of a parent ticket, and a research loop runs each experiment and review, as a separate
+Claude session in its own pane (`korg-pane`), which you can watch and step into. Anywhere else they
+are subagents.
+
 Project rules in `.claude/rules/*.md` (with optional `paths:` frontmatter) and the root
 `CLAUDE.md` are enforced by deslop's rules cop.
 

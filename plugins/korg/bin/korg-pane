@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Runs a worker as its own Claude session in a Rex pane, where the user can watch it and step in.
+# The caller starts it, waits on the status it reports to Rex, and reads the report file its brief
+# names. A worker never types into the caller's pane: that would read as the user's own words.
+#
+# Usage:   korg-pane start <label> <brief file> [claude options...]
+#                                      open a pane beside this one, in this directory, without
+#                                      taking focus; prints the pane's id
+#          korg-pane wait <pane> [--after <time>|silent]
+#                                      return when the worker's turn ends or it needs the user.
+#                                      --after: the user knows of the block printed with that time,
+#                                      or of the silence, so return on what follows it
+#          korg-pane send <pane> <<<"text"
+#                                      give a done worker its next message, then wait as above
+#
+# `wait` and `send` last as long as the worker's turn, so run them in the background. They print
+# one line. A worker may use 4 GB of memory. It starts in the user's default permission mode: pass
+# the caller's own with --permission-mode when it differs, never a wider one. An `idle` worker is
+# one the user interrupted, and the wait goes on.
+# Exit:    0 `done`: the turn ended. Whether the work is done is for the report file to say
+#          1 the worker cannot go on: `error`, `exited <code>`, `closed`, or a refused or unsubmitted
+#            `send`. Its pane may still be open
+#          2 a usage or Rex failure
+#          3 not in a Rex terminal: use a subagent
+#          4 only the user can answer, in the worker's pane: `blocked <time> <kind> <message>`, or
+#            `silent`, no status within a minute, as at a folder trust prompt
+set -uo pipefail
+
+MEMORY=4G
+
+usage() { sed -n '/^# Usage:/,/^#$/s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+
+if [ -z "${REX_BLOCK:-}" ] || ! command -v rex >/dev/null; then
+  echo "korg-pane: not in a Rex terminal; use a subagent" >&2
+  exit 3
+fi
+
+mode="${1:-}"
+[ $# -ge 2 ] || usage
+shift
+
+if [ "$mode" = start ]; then
+  [ $# -ge 2 ] || usage
+  label="$1"
+  [ -s "$2" ] || { echo "korg-pane: no brief at $2" >&2; exit 2; }
+  brief=$(realpath "$2")
+  shift 2
+  # What the worker runs, tests included, counts against its limit: over it, the kernel kills one of
+  # those processes instead of any on the machine.
+  limit=()
+  if systemctl --user is-active -q default.target 2>/dev/null; then
+    limit=(systemd-run --user --scope --quiet --collect
+      -p "MemoryMax=$MEMORY" -p MemorySwapMax=0 -p OOMPolicy=continue --)
+  else
+    echo "korg-pane: no user systemd here, so the worker has no memory limit" >&2
+  fi
+  # The prompt comes first: an option that takes a list would swallow it.
+  out=$(rex run -s "$REX_BLOCK" -b "$REX_BLOCK" --split=right --focus=false --keep-open --json \
+    --cwd "$PWD" --label "$label" -- \
+    ${limit[@]+"${limit[@]}"} claude "Read $brief and do what it says." --name "$label" "$@") || exit 2
+  jq -re '.block_ids[0]' <<<"$out" || { echo "korg-pane: rex named no pane: $out" >&2; exit 2; }
+  exit
+fi
+
+pane="$1"
+text=""
+after=""
+case "$mode:${2:-}:${3:-}" in
+  wait::) ;;
+  wait:--after:?*) after="$3" ;;
+  send::) text=$(cat); [ -n "$text" ] || { echo "korg-pane: send reads its message from stdin" >&2; exit 2; } ;;
+  *) usage ;;
+esac
+
+read -r -d '' lua <<'LUA'
+local terminal = "com.superlogical.terminal"
+local pane = rex.block_id
+local sending = rex.args.text ~= ""
+local after = rex.args.after
+local seen = after == "silent"
+
+local function finish(code, ...)
+  local line = table.concat({ ... }, " "):gsub("%s+$", "")
+  print(line)
+  rex.stop(code)
+end
+
+local function judge(r)
+  seen = true
+  if r.state == "working" then
+    sending = false
+  elseif sending then
+    return
+  elseif r.state == "blocked" then
+    if r.updated_at ~= after then finish(4, "blocked", r.updated_at, r.kind or "", r.msg or "") end
+  elseif r.state == "done" then
+    finish(0, "done")
+  elseif r.state == "error" then
+    finish(1, "error", r.msg or "")
+  end
+end
+
+-- A record with an id belongs to a subagent of the worker.
+local function root()
+  local status, err = rex.block.call(terminal, "program_status", {})
+  if not status then finish(1, "closed", err or "") end
+  for _, r in ipairs(status.records or {}) do
+    if (r.id or "") == "" then return r end
+  end
+end
+
+local function exited()
+  local p = rex.block.call(terminal, "process", {})
+  if p and p.last_exit then finish(1, "exited", tostring(p.last_exit.exit_code)) end
+end
+
+rex.on("terminal.program_status_changed", function(ctx, ev)
+  if ctx.block_id == pane and (ev.id or "") == "" then judge(ev.record) end
+end)
+rex.on("terminal.child_exited", function(ctx, ev)
+  if ctx.block_id == pane then finish(1, "exited", tostring(ev.exit_code)) end
+end)
+rex.on("block_closed", function(_, ev)
+  if ev.block_id == pane then finish(1, "closed") end
+end)
+
+-- Runs once the handlers above are listening, so no change falls between this read and them.
+rex.after(0, function()
+  exited()
+  local r = root()
+  if not sending then
+    if r then judge(r) end
+    return
+  end
+  -- Typed into a blocked worker, the text could answer a permission prompt.
+  if not r or (r.state ~= "done" and r.state ~= "idle") then
+    finish(1, "refused: the worker is " .. (r and r.state or "silent") .. ", not done")
+  end
+  local ok, err = rex.call("block.event", {
+    session_id = rex.session_id,
+    block_id = pane,
+    event = { type = "paste", payload = { text = rex.args.text } },
+  })
+  if not ok then finish(1, "unsubmitted:", err or "") end
+  rex.sleep(0.5)
+  rex.block.call(terminal, "write", { data = "\r" })
+  rex.after(20, function()
+    if sending then finish(1, "unsubmitted: the worker did not start on the message") end
+  end)
+end)
+rex.after(60, function() if not seen then finish(4, "silent") end end)
+LUA
+
+out=$(rex "do" --fail-fast -s "$pane" -b "$pane" -e "$lua" \
+  --args "$(jq -nc --arg text "$text" --arg after "$after" '{$text, $after}')" 2> >(grep -v '^listening: ' >&2))
+rc=$?
+if [ -n "$out" ]; then
+  echo "$out"
+  exit "$rc"
+fi
+# The script prints before it stops, so silence is Rex's own failure; its 3 is a pane not found.
+[ "$rc" -eq 3 ] && { echo closed; exit 1; }
+echo "korg-pane: rex failed with status $rc" >&2
+exit 2
