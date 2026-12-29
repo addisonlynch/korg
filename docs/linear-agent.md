@@ -10,11 +10,12 @@ A ticket has two kinds of session, each resumed for every later turn:
 - The **builder** writes the code, one session per ticket. Its model is the ticket's `model:` label, or Opus. A label for
   another model starts a new session; removing the label does not. It never builds a `model:fable` ticket.
 
-The service is two files:
+The service is three files:
 
 - `plugins/korg/linear-agent/receiver.py` checks each webhook's signature and sender, and queues it in SQLite. Only the account
   in `LINEAR_AGENT_OWNER_ID` can message or stop a session.
 - `plugins/korg/linear-agent/runner.py` reads `Ready`, runs the jobs and posts each reply in the ticket's thread.
+- `plugins/korg/linear-agent/watch.py` shows a run in a Rex tab ([below](#watch-it-work)).
 
 | In Linear | The agent |
 |---|---|
@@ -77,6 +78,15 @@ the cause instead. Runs with another trigger, such as a schedule, do not count.
 A build may use 4 GB of memory, its worktree setup included, and a message 2 GB; above that, the kernel kills one of its
 processes. Each turn is killed after three hours. A worktree goes after a day without a run, unless it holds unpublished
 work.
+
+## Watch it work
+
+On a machine with a [Rex](https://www.superlogical.com/rex/docs/what-is-rex) server under the same account, add
+`Environment=LINEAR_AGENT_REX_SESSION=<a session's name>` to the unit, with `rex` on its `PATH`. Each run then opens a tab
+in that session, which is made when missing: the run's messages, commands and the start of each result, as they happen. The
+tab is read-only; to talk to a running build, reply in the ticket's thread. It closes an hour after the run. Its
+last line is the command that goes on in the run's conversation by hand: use it only while the ticket has no run. A run
+whose tab fails to open goes on, and the journal says why.
 
 ## What it reads
 
