@@ -52,9 +52,20 @@ For each `todo` child `<C>` in `ORDER`:
    Step 3's implementation rules and evidence, run only the tests it writes or edits, return
    its implementation notes, and never commit, push or write Linear. A subagent that reports it
    could not do the child is an epic bail.
+
+   With `REX_BLOCK` set, the worker is a pane the user can watch, not a subagent. Write the same
+   text to `brief.md` in a new `mktemp -d` directory, ending with: write your implementation notes
+   to `report.md` there last, run every command and subagent in the foreground, and finish your
+   turn. Then run
+   `korg-pane start <C> <brief.md> <report.md> --model <model> --permission-mode <your own, never a wider one>`,
+   and `korg-pane wait <pane>` as a background command. Its header defines the exits; act on them:
+   - 0: read `report.md`. With none, `korg-pane send` asks for it once; still none is an epic bail.
+   - 4: tell the user what the worker needs, and wait again with `--after` and the time it printed,
+     or `--after silent`.
+   - 1 or 2, from `start` too: an epic bail that quotes what it printed.
 2. **Check the criteria.** Read `git add -N . && git diff HEAD` (new files included) against `<C>`'s acceptance criteria. Name, for
    each criterion, the change or test that meets it. A criterion nothing meets goes back to the
-   same subagent once; still unmet, it is an epic bail.
+   same worker once (a pane, by `korg-pane send`); still unmet, it is an epic bail.
 3. **Commit through the gates.** Invoke the `korg:commit` skill with `"<C>: <C's title>" --ticket <C>`
    and run every gate it lists, for each child: having run it for an earlier child does not
    count. When the child's diff touches a test file, run Gate 2 in a fresh foreground subagent
@@ -63,9 +74,10 @@ For each `todo` child `<C>` in `ORDER`:
    gates ran. The scoped test run reads the whole branch against the default branch, so it tests
    what the earlier children built as well as this one. A gate still red after two fix attempts
    is an epic bail.
-4. **Confirm.** `agent-epic check <P>` must now print `<C> done`. Otherwise, epic bail.
+4. **Confirm.** `agent-epic check <P>` must now print `<C> done`. Otherwise, epic bail. Then close
+   the child's pane, if it had one: `rex block close -s <pane> <pane>`. A bail leaves it open.
 
-Keep each subagent's notes, headed by its child's id, for Step 5.
+Keep each worker's notes, headed by its child's id, for Step 5.
 
 ## 4. The whole epic
 

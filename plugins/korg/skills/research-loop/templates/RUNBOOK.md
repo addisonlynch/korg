@@ -42,7 +42,8 @@ bench/score check                        # and the manifest hash is the ledger's
 ## 3. Recover an interrupted experiment
 
 A folder in `runs/scores/` without `result.json` counts for nothing: score again, in a new folder.
-For the experiment itself, commit what its worktree holds as `WIP E###: interrupted`, then go by
+If its pane is still open (`rex block ls`), run `korg-pane wait` on it first, since it may still be
+working, and close the pane before you start another experimenter. For the experiment itself, commit what its worktree holds as `WIP E###: interrupted`, then go by
 what `runs/E###/` has:
 
 | There is | Do |
@@ -61,6 +62,14 @@ what `runs/E###/` has:
    prefix from section 2, `<command that installs dependencies in a worktree>`.
 3. Start one fresh experimenter, never a fork of the lead, with `prompts/experiment.md` and the
    number filled in. `report.md` is written last, so it is the sign that the experiment is done.
+   With `REX_BLOCK` set, start it in a pane <owner> can watch: save the filled-in prompt as
+   `runs/E###/prompt.md`, run `korg-pane start E### runs/E###/prompt.md runs/E###/report.md
+   --permission-mode <your own mode, never a wider one>`, then `korg-pane wait <pane>` as a
+   background command. Its header defines the exits. 0 without `report.md`: `korg-pane send` asks
+   for it once; still none is an interrupted experiment. 4: tell <owner> what it needs, and wait
+   again with `--after` and the time it printed, or `--after silent`. 1: an interrupted experiment.
+   2, from `start` too: stop and tell <owner>. Once the report is read, and before section 3 for an
+   interrupted one, close the pane: `rex block close -s <pane> <pane>`.
 4. If the report says to stop, go to step 5. Otherwise rebase the branch on `best` and score both:
    ```sh
    bench/score run exp/E###-<name> best --repeat 2 --label E###
@@ -74,7 +83,12 @@ what `runs/E###/` has:
    | 4 | Add it to the ledger's review queue, then step 8 |
 5. Disproved, no gain, or broken beyond the budget: write down why under Ruled out, and go to
    step 8.
-6. A gain: start one fresh reviewer with `prompts/review.md`. It writes `review.md`.
+6. A gain: start one fresh reviewer with `prompts/review.md`, the way step 3 starts an
+   experimenter. It writes `review.md`. In a pane, save its prompt as `runs/E###/review-prompt.md`
+   and run `korg-pane start E###-review runs/E###/review-prompt.md runs/E###/review.md` with step
+   3's `--permission-mode`. Step 3's exits apply, with `review.md` for `report.md`, except that one
+   which means an interrupted experiment means: close the pane and start one fresh reviewer. If that
+   one fails too, stop and tell <owner>.
 7. Merge, with or without conditions: when `best` has moved since the score, rebase and score again
    first, since two changes that pass alone can break a floor together. Then, with `best` checked
    out in `code/`, `git -C code merge --no-ff --no-edit exp/E###-<name>`, and copy each condition to

@@ -36,7 +36,8 @@ or any credential. The lead's account owns `bench/` and may act as the experimen
 reverse. The experiment account can write `code/`, `runs/E###/` and the lock.
 
 - **Runbook:** the exact command that starts an experimenter or reviewer as that account. A
-  subagent runs as the lead's account, so it is a separate `claude -p` session. Drop the `sudo`
+  subagent or a `korg-pane` worker runs as the lead's account, so the command is a separate
+  `claude -p` session, and the runbook's `korg-pane` lines come out. Drop the `sudo`
   deny rule from the lead's `.claude/settings.json` when that command needs it.
 
 Creating the account needs root: write the script, with the command that undoes it, and give it to
