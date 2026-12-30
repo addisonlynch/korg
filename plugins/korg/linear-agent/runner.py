@@ -13,6 +13,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -183,6 +184,23 @@ def persist(call, *args):
             time.sleep(60)
     return call(*args)
 
+TAB = """
+local a, session = rex.args
+for _, s in ipairs(assert(rex.call("session.list")).sessions or {}) do
+  if s.label == a.label then session = s.session_id end
+end
+local tab = { window_label = a.name, layout = { block = {
+  flavor = "com.superlogical.terminal.shell", label = a.name, options = { command = a.command, cwd = a.cwd },
+} } }
+if session then
+  assert(rex.call("session.attach", { session_id = session }))  -- a session can be changed only once attached
+  tab.session_id, tab.focus = session, false
+  assert(rex.call("session.new_window", tab))
+else
+  assert(rex.call("session.create", { label = a.label, initial_windows = { tab } }))
+end
+"""
+
 
 def own_unit():
     return Path("/proc/self/cgroup").read_text().strip().rsplit("/", 1)[1]
@@ -194,6 +212,7 @@ class Runner:
         self.unit = own_unit()
         self.processes, self.stopping, self.lock = {}, set(), threading.Lock()  # job id: (session id, process)
         self.worktrees = threading.Lock()
+        self.tabs = threading.Lock()
         self.moves = threading.Lock()  # held from reading a ticket's state to setting it
         self.interrupted = set()  # ids of the jobs a restart cut short
         self.picked = 0.0  # when Linear was last read for work
@@ -876,6 +895,16 @@ class Runner:
             "-p", f"BindsTo={self.unit}", "-p", f"After={self.unit}", "-p", "TimeoutStopSec=10", "--",
         ]  # fmt: skip
 
+    def show(self, label, name, claude_id, pid, start, worktree):
+        """The run never depends on its tab: a failure is only logged."""
+        command = [sys.executable, str(Path(__file__).with_name("watch.py")), name, claude_id, str(pid), str(start)]
+        args = {"label": label, "name": name, "command": command, "cwd": str(worktree)}
+        try:
+            with self.tabs:  # two runs starting together would each make the session
+                output(["rex", "--autostart=false", "do", "-e", TAB, "--args", json.dumps(args)], timeout=20)
+        except (OSError, subprocess.SubprocessError) as e:
+            log.warning("%s: no Rex tab: %s", name, getattr(e, "stderr", None) or e)
+
     def run(self, session, job, message, claude_id, model, follow):
         """One turn of a Claude session: its structured output, or None when the owner stopped it."""
         sid, ticket, role = session["id"], session["ticket"], "builder" if job["kind"] == "build" else "planner"
@@ -883,7 +912,8 @@ class Runner:
             raise RuntimeError(f"{ticket} belongs to another team, and I only work in this team's repo.")
         worktree = self.worktree(ticket)
         # The transcript, not the stored id, says whether there is a conversation to resume: Claude Code deletes old ones.
-        began = any(Path.home().glob(f".claude/projects/*/{claude_id}.jsonl"))
+        transcript = next(Path.home().glob(f".claude/projects/*/{claude_id}.jsonl"), None)
+        began = transcript is not None
         with self.worktrees:  # a message and a build of one ticket can start together
             if worktree.exists() and not self.marker(ticket).exists() and job["id"] not in self.interrupted:
                 raise RuntimeError(f"{worktree} exists, so someone may be working on this ticket. Remove it first.")
@@ -932,12 +962,16 @@ class Runner:
             with self.lock:
                 if sid in self.stopping:
                     return None
+                start = transcript.stat().st_size if transcript else 0  # where this turn's part of it begins
                 process = subprocess.Popen(
                     command, cwd=worktree, env=self.env(role), start_new_session=True,
                     stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                 )  # fmt: skip
                 self.processes[job["id"]] = sid, process
             log.info("%s %s: claude session %s on %s, in %s", ticket, job["kind"], claude_id, model, scope)
+            if label := os.environ.get("LINEAR_AGENT_REX_SESSION"):
+                shown = (label, f"{ticket} {role}", claude_id, process.pid, start, worktree)
+                threading.Thread(target=self.show, args=shown, daemon=True).start()
             while True:
                 try:
                     process.wait(timeout=HEARTBEAT_S)
