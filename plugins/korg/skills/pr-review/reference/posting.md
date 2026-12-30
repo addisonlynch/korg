@@ -35,7 +35,7 @@ If `gh api` exits non-zero, fall back to one top-level PR comment containing all
 note at the top that inline posting failed.
 
 1. Use `gh api` for every line-specific finding as shown above. Post one call per finding.
-2. Tag every inline comment with exactly one label on the first line:
+2. Give every inline comment exactly one label on the first line:
    - `[blocker]`: the PR misses the linked ticket's intent (the fitness reviewer's verdict).
      Must be addressed before the PR can be cleared.
    - `[fix here]`: correctness bug, security issue, hard convention violation, or an altitude
@@ -52,9 +52,9 @@ note at the top that inline posting failed.
      `[fix here]`. Whitespace, quotes, import order, and anything a linter handles stay out of
      findings entirely.
    A `[blocker]` or `[fix here]` that `reference/round-memory.md` finds inadmissible at a gating
-   severity keeps its label and ends with this line, the **missed-earlier note**, verbatim:
+   severity keeps its label, adds the tag `[not blocking]` right after it, and ends with the line
    `<sub>Missed in an earlier review, so it does not block this PR.</sub>`
-   Step 7, the fix round and `review-loop-escalate` all recognize the finding by that text.
+   Step 7, the fix round and later rounds go by the tag, not the line.
 3. If the same class of issue appears more than 3 times, flag the first 2–3 inline and name
    the other files and lines in that finding's row of the summary table. Total inline comments
    should rarely exceed ~15.
@@ -148,23 +148,22 @@ note at the top that inline posting failed.
 
    - **Heading:** the verdict step 7 publishes, in one of these forms:
      - A finding gates: `### 🔴 Changes needed: 1 blocker, 2 fix-here`, counting only blockers and
-       fix-heres. When some carry the missed-earlier note, add how many gate: `, 1 blocking`.
+       fix-heres. When some are `[not blocking]`, add how many gate: `, 1 blocking`.
      - No finding gates but something else does: `### 🔴 Blocked: <what is wrong>`, e.g.
        `Blocked: full security review not run`, then "No code problems found." when that is true.
-     - Clean: `### ✅ No blocking issues`, or, when a finding carries the missed-earlier note,
+     - Clean: `### ✅ No blocking issues`, or, when a blocker or fix-here is `[not blocking]`,
        `### ✅ Not blocked: 1 fix-here missed in an earlier review`.
    - **Findings table:** one row per inline comment, most severe first: 🔴 **blocker**,
      🔴 **fix here**, 🔵 **follow-up**, 🟡 **nit**.
    - **To unblock:** present when anything other than a finding fails the verdict. Say what
      failed in plain words, then the steps that clear it:
      - Missing evidence: the type, its `need`, and that the output goes in the PR body's
-       `## Evidence` section.
+       `## Evidence` section. Then add `needs-review`: editing the body starts no review.
      - A gate bypass (the provenance check): name what was skipped, then: run that gate on this
-       head, replace the text that admits the bypass with that run's result, and remove and re-add
-       `needs-review`.
+       head, replace the text that admits the bypass with that run's result, and add `needs-review`.
      - Failing CI: name each failing check "on `<short head SHA>`", and say to fix it and
        push, then add `needs-review` if no new review starts.
-     - Unreadable CI: say its status could not be read, and to remove and re-add `needs-review`.
+     - Unreadable CI: say its status could not be read, and to add `needs-review`.
    - **CI appears only when it fails the verdict.** Leave passing, pending and skipped checks out:
      the summary is a snapshot, and GitHub shows their live status beside it.
    - **You need to do:** one row per `[unmet-human]` note, present only when the fitness reviewer
@@ -187,7 +186,7 @@ note at the top that inline posting failed.
    started and put its id in the `CHECK_RUN_ID` env var. Check-run writes are GitHub-App-only:
    no `gh api` call under a user token can set this check, so a wedged check is re-run (re-add
    `needs-review` or push a commit), never hand-greened. Clean means every `[blocker]`
-   and `[fix here]` you posted carries the missed-earlier note, **no CI check was failing** when
+   and `[fix here]` you posted is tagged `[not blocking]`, **no CI check was failing** when
    you read it in step 5, the evidence-presence check found nothing missing, **and** the
    provenance check found no bypass admission. `[nit]` and `[follow-up]` never gate. Severity is
    assigned when you write the finding.
@@ -232,8 +231,9 @@ note at the top that inline posting failed.
    close. This runs the same for agent PRs and human PRs.
 
 **Comment style:** a bold first line with the marker, the label and a short title that states the
-problem; one or two sentences on what goes wrong and when; then the fix on its own line. Nothing
-else: preamble, apology, and lecture all stay out.
+problem; one or two sentences on what goes wrong and when; then the fix on its own line. A
+finding step 2 makes `[not blocking]` also carries that tag and its closing line. Nothing else:
+preamble, apology, and lecture all stay out.
 
 ```markdown
 **🔴 [fix here] `requests.get` blocks the event loop**

@@ -44,10 +44,10 @@ reviewed commit**:
 3. Anchored inside that changed set → post at whatever severity it earns. The previous round's
    own fixes can genuinely introduce bugs, and those must gate.
 4. Anchored on a surface unchanged since the prior round → post it with the label it earns, and
-   end a `[blocker]` or `[fix here]` with the missed-earlier note (`reference/posting.md` step 2),
+   add `[not blocking]` to a `[blocker]` or `[fix here]` (`reference/posting.md` step 2),
    which keeps it from gating: it stays visible to the human without burning a fix round. If it
    is real, the human promotes it; the loop does not.
 
-An open prior finding that carries the missed-earlier note still does not gate in later rounds:
+An open prior finding tagged `[not blocking]` still does not gate in later rounds:
 do not post it again or count it as unresolved. If the code it flags has changed since and the
-problem remains, post it again without the note.
+problem remains, post it again without the tag.

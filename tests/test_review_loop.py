@@ -431,8 +431,7 @@ class TestReviewLoopEscalate:
                                 "comments": {
                                     "nodes": [
                                         {
-                                            "body": "[fix here] an earlier round's, still open\n\n"
-                                            "<sub>Missed in an earlier review, so it does not block this PR.</sub>",
+                                            "body": "**🔴 [fix here] [not blocking] an earlier round's, still open**",
                                             "path": "d.py",
                                             "line": 9,
                                             "url": "https://x/d",
@@ -454,7 +453,8 @@ class TestReviewLoopEscalate:
 
     # A completed, unforced failure on the current head: the only state that escalates.
     _RED_CHECK: ClassVar[dict] = {
-        "check_runs": [{"id": 9, "status": "completed", "conclusion": "failure", "external_id": "review"}]
+        "check_runs": [{"id": 9, "status": "completed", "conclusion": "failure", "external_id": "review",
+                        "html_url": "https://x/check"}]
     }
 
     def _run(
@@ -503,7 +503,9 @@ class TestReviewLoopEscalate:
         assert "Why it breaks." not in pr_comment
         assert "[nit] fixed already" not in pr_comment
         assert "an earlier round's, fixed since" not in pr_comment
-        assert "an earlier round's, still open (not blocking)" in pr_comment
+        assert "[not blocking] an earlier round's, still open" in pr_comment
+        # The check can be red for more than the findings listed.
+        assert "check summary](https://x/check)" in pr_comment
         assert "<!-- repo:review-loop-escalated:sha-head -->" in pr_comment
         # The assignee is resolved BY NAME: under CI's token `viewer` is the app actor, and
         # assigning it would move the state while notifying nobody.
@@ -517,6 +519,16 @@ class TestReviewLoopEscalate:
         record = next(c for c in curls if "commentCreate" in c)
         assert "[fix here] broken thing" in record
         assert "<!-- review-loop-escalated:sha-head -->" in record
+
+    def test_a_red_check_with_no_current_thread_says_so(self, tmp_path: Path) -> None:
+        """An outdated thread can still be unresolved, so the text must not say none is open."""
+        threads = {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
+            {"isResolved": False, "isOutdated": True,
+             "comments": {"nodes": [{"body": "[fix here] moved", "path": "c.py", "line": None}]}},
+        ]}}}}}
+        result, gh, _ = self._run(tmp_path, threads=threads)
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert "No unresolved review thread on the current code." in posted_comment(gh)
 
     def test_without_the_claim_label_the_strip_is_skipped(self, tmp_path: Path) -> None:
         issue = _issue_read(labels=[])

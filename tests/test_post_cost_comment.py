@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from helpers import gh_calls, run, stub_dir
 
 RESULT_LOG = [{"type": "result", "total_cost_usd": 1.234, "num_turns": 7, "duration_ms": 65000,
@@ -84,6 +85,16 @@ def test_several_logs_sum_into_one_comment(tmp_path: Path) -> None:
     assert "**Review:** about $1.75 at API prices · `opus` · 1m 30s" in body
     # Sessions, turns, tokens in and out, cache created and read (absent from these logs).
     assert "| 3 | 6 | 30 | 15 | ? | ? |" in body
+
+
+@pytest.mark.parametrize(("phase", "label"), [("responder", "Fix round"), ("auditor", "auditor")])
+def test_a_phase_without_a_round_number_is_named(tmp_path: Path, phase: str, label: str) -> None:
+    stubs = stub_dir(tmp_path, {"gh": GH_STUB, "curl": CURL_STUB})
+    log = tmp_path / "log.json"
+    log.write_text(json.dumps(RESULT_LOG))
+    run("post-cost-comment", ["5", phase, "opus", str(log)], stubs, {"GH_TOKEN": "t", "GITHUB_REPOSITORY": "o/r"})
+    body = json.loads((stubs / "curl_args").read_text().split(" -d ", 1)[1])["body"]
+    assert f"**{label}:** about $1.23" in body
 
 
 def test_a_fix_round_is_named_and_large_counts_are_grouped(tmp_path: Path) -> None:

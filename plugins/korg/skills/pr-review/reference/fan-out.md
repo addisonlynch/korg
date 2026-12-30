@@ -34,7 +34,7 @@ returns. A backgrounded reviewer ends the turn at "waiting for results", reports
 strips `needs-review` with zero findings posted: a silent no-op review.
 
 Each finding a subagent returns must be a record with: `label` (one of `[blocker]` / `[fix here]`
-/ `[follow-up]` / `[nit]`; the orchestrator, not a subagent, adds the missed-earlier note),
+/ `[follow-up]` / `[nit]`; the orchestrator, not a subagent, adds `[not blocking]`),
 `path`, `line`, optional `start_line`, and `body` text.
 
 ## The roster

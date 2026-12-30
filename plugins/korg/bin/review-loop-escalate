@@ -53,6 +53,7 @@ if [ -n "$skip" ]; then
   echo "::notice::not escalating $head_sha: $skip"
   exit 0
 fi
+check_url=$(jq -r '.html_url' <<<"$check")
 # grep, not suffix-stripping: a branch may carry a slug suffix (agent/<TEAM>-42-fix-thing).
 ticket=$(grep -oE "$team-[0-9]+" <<<"$head_ref" | head -1) || true
 [ -n "$ticket" ] || { echo "::error::head branch '$head_ref' carries no $team-N ticket — nothing to escalate to."; exit 1; }
@@ -61,7 +62,6 @@ repo_owner="${GITHUB_REPOSITORY%%/*}"
 repo_name="${GITHUB_REPOSITORY##*/}"
 pr_url="https://github.com/$GITHUB_REPOSITORY/pull/$pr"
 
-# "does not block" matches the missed-earlier note in skills/pr-review/reference/posting.md step 2.
 # 100 covers any real PR (the reviewer caps inline comments at ~15/round). Outdated threads are
 # left out: a fix round does not reliably resolve the threads it addressed, but its edit moves
 # their lines, while an unfixed finding's line stays current.
@@ -73,10 +73,9 @@ findings=$(gh api graphql \
   -f o="$repo_owner" -f r="$repo_name" -F n="$pr" \
   --jq '[.data.repository.pullRequest.reviewThreads.nodes[]
          | select(.isResolved == false and .isOutdated == false) | .comments.nodes[0]
-         | "- [`\(.path):\(.line // "?")`](\(.url)): \(.body | split("\n")[0] | rtrimstr("\r"))"
-           + (if .body | contains("so it does not block this PR") then " (not blocking)" else "" end)]
+         | "- [`\(.path):\(.line // "?")`](\(.url)): \(.body | split("\n")[0] | rtrimstr("\r"))"]
          | join("\n")')
-[ -n "$findings" ] || findings="No review thread is still open. The \`agent-review\` check summary on $pr_url says why it is red."
+[ -n "$findings" ] || findings="No unresolved review thread on the current code."
 
 # Stay far under GitHub's 65536-char comment limit (Linear's is the same order): a runaway
 # review round must not make the surrender itself fail on body size.
@@ -88,9 +87,9 @@ fi
 
 summary="All automatic fix rounds are used, and \`agent-review\` is still red on \`${head_sha:0:7}\`. The ticket is now in Needs Human, assigned to $owner_name.
 
-**Next:** push a fix, which starts a new review. If a finding is wrong, reply to it with the reason, then remove and re-add \`needs-review\`.
+**Next:** read the [\`agent-review\` check summary]($check_url): it gives every reason the check is red, not only open findings. Push a fix for what is real, which starts a new review, and reply to any finding that is wrong with the reason. If you pushed nothing, add \`needs-review\` to start one.
 
-**Still open:**
+**Open findings:**
 $findings"
 marker="review-loop-escalated:$head_sha"
 

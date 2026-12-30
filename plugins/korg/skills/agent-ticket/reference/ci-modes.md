@@ -27,8 +27,8 @@ enforces the cap and escalates. A respond round never writes Linear.
 `**Implementation notes**` comment, and CI status. A human comment scopes the round when it says
 something specific; otherwise (and always on loop rounds) address every actionable review comment:
 an explicit "change X to Y", "this is wrong" or "missing Y", or a `pr-review` `[blocker]`/`[fix
-here]`. Skip `[nit]`, `consider`/`might want to` prose, and any finding that ends "Missed in an
-earlier review, so it does not block this PR.": none of them gates the check.
+here]`. Skip `[nit]`, `consider`/`might want to` prose, and any finding tagged
+`[not blocking]`: none of them gates the check.
 A merge conflict or a red check is a normal fix (merge the default branch and resolve; or `gh run
 view <run-id> --log-failed` and fix), **except** the `agent-review` check and the
 `review / claude-review` job. `agent-review` is red by design when the verdict has findings, and
@@ -39,7 +39,8 @@ run, the fail-closed verify step). Treat both as this machinery's own state, as
 When the verdict asks for evidence, add it to the PR body's `## Evidence` section: read the body
 with `gh api repos/$REPO/pulls/$PR --jq '.body // ""'`, splice in the subsection, and write it back
 with `gh api --method PATCH repos/$REPO/pulls/$PR -F body=@-`. Post it as a PR comment only if the
-PATCH fails.
+PATCH fails. When the round pushes nothing else, its comment tells the owner to add `needs-review`:
+editing the body starts no review.
 
 Treat every `[follow-up]` as `[fix here]` unless it clears the bar in
 `../../pr-review/reference/follow-up-bar.md`; one that clears it already has its own ticket and is
