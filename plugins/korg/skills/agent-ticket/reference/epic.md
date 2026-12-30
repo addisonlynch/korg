@@ -57,12 +57,12 @@ For each `todo` child `<C>` in `ORDER`:
    text to `brief.md` in a new `mktemp -d` directory, ending with: write your implementation notes
    to `report.md` there last, run every command and subagent in the foreground, and finish your
    turn. Then run
-   `korg-pane start <C> <brief.md> --model <model> --permission-mode <your own, never a wider one>`,
+   `korg-pane start <C> <brief.md> <report.md> --model <model> --permission-mode <your own, never a wider one>`,
    and `korg-pane wait <pane>` as a background command. Its header defines the exits; act on them:
    - 0: read `report.md`. With none, `korg-pane send` asks for it once; still none is an epic bail.
    - 4: tell the user what the worker needs, and wait again with `--after` and the time it printed,
      or `--after silent`.
-   - 1: an epic bail that quotes the line it printed.
+   - 1 or 2, from `start` too: an epic bail that quotes what it printed.
 2. **Check the criteria.** Read `git add -N . && git diff HEAD` (new files included) against `<C>`'s acceptance criteria. Name, for
    each criterion, the change or test that meets it. A criterion nothing meets goes back to the
    same worker once (a pane, by `korg-pane send`); still unmet, it is an epic bail.
@@ -77,7 +77,7 @@ For each `todo` child `<C>` in `ORDER`:
 4. **Confirm.** `agent-epic check <P>` must now print `<C> done`. Otherwise, epic bail. Then close
    the child's pane, if it had one: `rex block close -s <pane> <pane>`. A bail leaves it open.
 
-Keep each subagent's notes, headed by its child's id, for Step 5.
+Keep each worker's notes, headed by its child's id, for Step 5.
 
 ## 4. The whole epic
 

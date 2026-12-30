@@ -38,16 +38,17 @@ def _run(
 
 def test_start_opens_a_pane_beside_the_caller_and_prints_its_id(tmp_path: Path) -> None:
     (tmp_path / "brief.md").write_text("do it")
+    (tmp_path / "out").mkdir()
     created = json.dumps({"block_ids": [PANE]})
-    r, argv = _run(tmp_path, ["start", "ABC-1", "brief.md", "--model", "opus"], out=created)
+    r, argv = _run(tmp_path, ["start", "ABC-1", "brief.md", "out/review.md", "--model", "opus"], out=created)
     assert (r.returncode, r.stdout.strip()) == (0, PANE)
     assert "--focus=false" in argv
     assert argv[argv.index("-b") + 1] == "block:me"
     command = argv[argv.index("--") + 1 :]
     assert command[:2] == ["claude", f"Read {tmp_path / 'brief.md'} and do what it says."]
     assert command[-2:] == ["--model", "opus"]
-    # Only these two files, not their directory: a brief may sit in the project's root.
-    report = tmp_path / "report.md"
+    # Only these two files: another worker's report may sit beside them.
+    report = tmp_path / "out/review.md"
     allowed = json.loads(command[command.index("--settings") + 1])["permissions"]["allow"]
     assert allowed == [f"Read(/{tmp_path / 'brief.md'})", f"Read(/{report})", f"Edit(/{report})"]
 
@@ -55,14 +56,20 @@ def test_start_opens_a_pane_beside_the_caller_and_prints_its_id(tmp_path: Path) 
 @pytest.mark.parametrize(("out", "code"), [("", 3), ("{}", 0)])
 def test_start_fails_when_rex_opens_no_pane(tmp_path: Path, out: str, code: int) -> None:
     (tmp_path / "brief.md").write_text("do it")
-    r, _ = _run(tmp_path, ["start", "ABC-1", "brief.md"], out=out, code=code)
-    assert r.returncode == 2
-    assert "block:" not in r.stdout
+    r, _ = _run(tmp_path, ["start", "ABC-1", "brief.md", "report.md"], out=out, code=code)
+    assert (r.returncode, r.stdout) == (2, "")
+    assert "korg-pane: rex" in r.stderr
+
+
+def test_start_refuses_a_report_in_a_missing_directory(tmp_path: Path) -> None:
+    (tmp_path / "brief.md").write_text("do it")
+    r, argv = _run(tmp_path, ["start", "ABC-1", "brief.md", "absent/report.md"])
+    assert (r.returncode, argv) == (2, [])
 
 
 def test_start_limits_the_worker_s_memory_where_systemd_runs(tmp_path: Path) -> None:
     (tmp_path / "brief.md").write_text("do it")
-    _, argv = _run(tmp_path, ["start", "ABC-1", "brief.md"], out=json.dumps({"block_ids": [PANE]}), systemd=True)
+    _, argv = _run(tmp_path, ["start", "ABC-1", "brief.md", "report.md"], out=json.dumps({"block_ids": [PANE]}), systemd=True)
     command = argv[argv.index("--") + 1 :]
     assert command[0] == "systemd-run"
     assert "MemoryMax=4G" in command
@@ -72,7 +79,7 @@ def test_start_limits_the_worker_s_memory_where_systemd_runs(tmp_path: Path) -> 
 def test_start_refuses_a_missing_or_empty_brief(tmp_path: Path) -> None:
     (tmp_path / "empty.md").touch()
     for brief in ("absent.md", "empty.md"):
-        r, argv = _run(tmp_path, ["start", "ABC-1", brief])
+        r, argv = _run(tmp_path, ["start", "ABC-1", brief, "report.md"])
         assert (r.returncode, argv) == (2, [])
 
 
@@ -106,6 +113,6 @@ def test_the_known_block_reaches_the_script(tmp_path: Path) -> None:
 def test_refuses_outside_rex_and_on_bad_usage(tmp_path: Path) -> None:
     r, argv = _run(tmp_path, ["wait", PANE], block="")
     assert (r.returncode, argv) == (3, [])
-    for args in ([], ["wait"], ["wait", PANE, "--bogus"], ["wait", PANE, "--after"], ["send", PANE], ["start", "ABC-1"], ["nope", PANE]):
+    for args in ([], ["wait"], ["wait", PANE, "--bogus"], ["wait", PANE, "--after"], ["send", PANE], ["start", "ABC-1"], ["start", "ABC-1", "brief.md", "--model"], ["nope", PANE]):
         r, argv = _run(tmp_path, args)
         assert (r.returncode, argv) == (2, []), args
