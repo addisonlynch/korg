@@ -53,8 +53,7 @@ note at the top that inline posting failed.
      findings entirely.
    A `[blocker]` or `[fix here]` that `reference/round-memory.md` finds inadmissible at a gating
    severity keeps its label, adds the tag `[not blocking]` right after it, and ends with the line
-   `<sub>Missed in an earlier review, so it does not block this PR.</sub>`
-   Step 7, the fix round and later rounds go by the tag, not the line.
+   `<sub>Missed in an earlier review.</sub>`
 3. If the same class of issue appears more than 3 times, flag the first 2–3 inline and name
    the other files and lines in that finding's row of the summary table. Total inline comments
    should rarely exceed ~15.
@@ -122,7 +121,7 @@ note at the top that inline posting failed.
    | Severity | Finding | Where |
    |:--|:--|:--|
    | 🔴 **fix here** | [<the comment's title>](<comment URL>) | `queries.ts:796` |
-   | 🔴 **fix here** | [<title>](<comment URL>)<br><sub>Missed in an earlier review, so it does not block this PR.</sub> | `scheduling.py:100` |
+   | 🔴 **fix here** [not blocking] | [<title>](<comment URL>)<br><sub>Missed in an earlier review.</sub> | `scheduling.py:100` |
 
    #### To unblock
 
@@ -159,8 +158,10 @@ note at the top that inline posting failed.
      failed in plain words, then the steps that clear it:
      - Missing evidence: the type, its `need`, and that the output goes in the PR body's
        `## Evidence` section. Then add `needs-review`: editing the body starts no review.
-     - A gate bypass (the provenance check): name what was skipped, then: run that gate on this
-       head, replace the text that admits the bypass with that run's result, and add `needs-review`.
+     - A gate bypass (the provenance check): name what was bypassed. When it is a skipped gate that
+       CI runs: keep the admission, link that gate's run on this head next to it, and add
+       `needs-review`. Otherwise no step clears the check: say that the owner decides whether to
+       merge anyway.
      - Failing CI: name each failing check "on `<short head SHA>`", and say to fix it and
        push, then add `needs-review` if no new review starts.
      - Unreadable CI: say its status could not be read, and to add `needs-review`.
@@ -188,10 +189,10 @@ note at the top that inline posting failed.
    `needs-review` or push a commit), never hand-greened. Clean means every `[blocker]`
    and `[fix here]` you posted is tagged `[not blocking]`, **no CI check was failing** when
    you read it in step 5, the evidence-presence check found nothing missing, **and** the
-   provenance check found no bypass admission. `[nit]` and `[follow-up]` never gate. Severity is
+   provenance check found no hit. `[nit]` and `[follow-up]` never gate. Severity is
    assigned when you write the finding.
-   A **failing** CI check, an `unreadable` CI read (step 5), missing evidence, and an admitted
-   gate bypass (the provenance check) each force the failure verdict, whatever the diff looks
+   A **failing** CI check, an `unreadable` CI read (step 5), missing evidence, and a
+   provenance check hit each force the failure verdict, whatever the diff looks
    like.
    **Pending CI stays compatible with a clean verdict**: the bot fires the moment the PR opens,
    so CI is usually still running underneath it, and a pending-fails rule would leave every
@@ -210,11 +211,11 @@ note at the top that inline posting failed.
    local/interactive run (no `CHECK_RUN_ID`) it prints a note and exits 0, so you always run
    it and never need to probe the environment first.
 
-   `<summary>` is one or two plain sentences with no code spans: the review summary's heading
-   without its marker, and on a failure what clears it (fix the findings, or the **To unblock**
-   steps). On agent PRs a failure verdict mechanically triggers the capped fix loop (3 rounds,
-   then escalation), so label severities deliberately: every gating `[fix here]` costs a fix
-   round, and a preference is a `[nit]`.
+   `<summary>` is plain sentences with no code span, `$` or double quote: the review summary's
+   heading without its marker, and on a failure every cause (the findings to fix and each
+   **To unblock** item), because the escalation notice points the owner to this text for the full
+   list. On agent PRs a failure verdict mechanically triggers the capped fix loop (3 rounds, then escalation), so label severities
+   deliberately: every gating `[fix here]` costs a fix round, and a preference is a `[nit]`.
 
    `gh pr checks` is the sole **CI** signal for this verdict: settle the CI leg from that
    output alone, leaving test execution to CI (findings, evidence, and provenance gate the

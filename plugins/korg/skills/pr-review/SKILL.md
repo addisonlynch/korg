@@ -112,9 +112,9 @@ all of it for admissions of gate or permission **bypass**:
 - self-reported gate results (test suite, deslop, security) with no CI artifact backing them,
   when the same text admits the gated path was skipped
 
-Any hit is a **gating finding**: say what was bypassed, and how to clear it, in the summary's
+Any hit is a **gating finding**: say what was bypassed, and the next step, in the summary's
 **To unblock** section and withhold the clean verdict (`reference/posting.md` steps 5 and 7). The
-gates exist because self-reported results are unverifiable, so an admitted bypass always fails
+gates exist because self-reported results are unverifiable, so a hit always fails
 the verdict, whatever the diff looks like. A clean provenance read produces no summary mention.
 
 Like missing evidence, a provenance hit is **summary-only by design**: the admission lives in
