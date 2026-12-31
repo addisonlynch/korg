@@ -25,7 +25,10 @@ after=$(GITHUB_OUTPUT='' pr-review-count "$pr")
 
 if [ -z "$before" ] || [ -z "$after" ] || [ "$after" -le "$before" ]; then
   gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" \
-    --body "PR review did not complete: no new review was submitted during this run. Keeping \`needs-review\` — a human needs to review, or remove and re-add the label to re-trigger the bot."
+    --body "> [!WARNING]
+> **The review did not finish. The latest commit has not been reviewed.**
+>
+> **Next:** remove and re-add \`needs-review\` to run it again."
   echo "No new review (before=$before after=$after) — failing so needs-review stays."
   exit 1
 fi

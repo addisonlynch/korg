@@ -393,7 +393,7 @@ def _issue_read(
 
 
 class TestReviewLoopEscalate:
-    """Surrender semantics: Needs Human + assignee + agent-ready strip + the findings verbatim, and
+    """Surrender semantics: Needs Human + assignee + agent-ready strip + the findings' titles, and
     any Linear failure is loud."""
 
     _THREADS: ClassVar[dict] = {
@@ -406,7 +406,14 @@ class TestReviewLoopEscalate:
                                 "isResolved": False,
                                 "isOutdated": False,
                                 "comments": {
-                                    "nodes": [{"body": "[fix here] broken thing", "path": "a.py", "line": 12}]
+                                    "nodes": [
+                                        {
+                                            "body": "**🔴 [fix here] broken thing**\n\nWhy it breaks.",
+                                            "path": "a.py",
+                                            "line": 12,
+                                            "url": "https://x/a",
+                                        }
+                                    ]
                                 },
                             },
                             {
@@ -423,7 +430,12 @@ class TestReviewLoopEscalate:
                                 "isOutdated": False,
                                 "comments": {
                                     "nodes": [
-                                        {"body": "[fix here] an earlier round's, still open", "path": "d.py", "line": 9}
+                                        {
+                                            "body": "**🔴 [fix here] [not blocking] an earlier round's, still open**",
+                                            "path": "d.py",
+                                            "line": 9,
+                                            "url": "https://x/d",
+                                        }
                                     ]
                                 },
                             },
@@ -441,7 +453,8 @@ class TestReviewLoopEscalate:
 
     # A completed, unforced failure on the current head: the only state that escalates.
     _RED_CHECK: ClassVar[dict] = {
-        "check_runs": [{"id": 9, "status": "completed", "conclusion": "failure", "external_id": "review"}]
+        "check_runs": [{"id": 9, "status": "completed", "conclusion": "failure", "external_id": "review",
+                        "html_url": "https://x/check"}]
     }
 
     def _run(
@@ -483,14 +496,16 @@ class TestReviewLoopEscalate:
     def test_the_full_surrender_lands(self, tmp_path: Path) -> None:
         result, gh, curls = self._run(tmp_path)
         assert result.returncode == 0, result.stderr + result.stdout
-        # The PR gets the record, carrying the unresolved finding verbatim (never the resolved one),
-        # tagged with the per-head marker pr-comment-once writes.
+        # The PR gets the record, carrying the unresolved finding's title and link (never the
+        # resolved one), tagged with the per-head marker pr-comment-once writes.
         pr_comment = posted_comment(gh)
-        assert "[fix here] broken thing" in pr_comment
-        assert "a.py:12" in pr_comment
+        assert "- [`a.py:12`](https://x/a): **🔴 [fix here] broken thing** " in pr_comment
+        assert "Why it breaks." not in pr_comment
         assert "[nit] fixed already" not in pr_comment
         assert "an earlier round's, fixed since" not in pr_comment
-        assert "an earlier round's, still open" in pr_comment
+        assert "[not blocking] an earlier round's, still open" in pr_comment
+        # The check can be red for more than the findings listed.
+        assert "check summary](https://x/check)" in pr_comment
         assert "<!-- repo:review-loop-escalated:sha-head -->" in pr_comment
         # The assignee is resolved BY NAME: under CI's token `viewer` is the app actor, and
         # assigning it would move the state while notifying nobody.
@@ -504,6 +519,16 @@ class TestReviewLoopEscalate:
         record = next(c for c in curls if "commentCreate" in c)
         assert "[fix here] broken thing" in record
         assert "<!-- review-loop-escalated:sha-head -->" in record
+
+    def test_a_red_check_with_no_current_thread_says_so(self, tmp_path: Path) -> None:
+        """An outdated thread can still be unresolved, so the text must not say none is open."""
+        threads = {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
+            {"isResolved": False, "isOutdated": True,
+             "comments": {"nodes": [{"body": "[fix here] moved", "path": "c.py", "line": None}]}},
+        ]}}}}}
+        result, gh, _ = self._run(tmp_path, threads=threads)
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert "No unresolved review thread on the current code." in posted_comment(gh)
 
     def test_without_the_claim_label_the_strip_is_skipped(self, tmp_path: Path) -> None:
         issue = _issue_read(labels=[])

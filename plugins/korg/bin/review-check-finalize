@@ -34,7 +34,7 @@ else
   gh api "repos/$GITHUB_REPOSITORY/check-runs/$id" -X PATCH \
     -f status=completed -f conclusion=failure -f external_id=forced \
     -f "output[title]=Review did not complete" \
-    -f "output[summary]=The reviewer run ended without publishing a verdict (crash, silent no-op, or a mid-review push superseding this commit). Not a findings failure: no fix round is dispatched off this." \
+    -f "output[summary]=The review ended without a verdict, so this commit has not passed or failed. If no new review is running, remove and re-add the needs-review label to start one." \
     --jq '.id' > /dev/null
   conclusion=failure
   forced=true

@@ -91,9 +91,8 @@ output is a review finding, and the PR still passes this check.
    edits it into the body's `## Evidence` section or, failing that, posts it as a PR comment, so
    check both when evaluating a PR mid fix-loop.
 3. Missing evidence on any matched type fails the `agent-review` check (`reference/posting.md`
-   step 7). Its sole surfacing is a summary line, same pattern as the CI-status line:
-   `Evidence: missing <type> (need <what>)`, with `<what>` the type's `need`. Present evidence
-   needs no summary mention.
+   step 7). Its sole surfacing is the summary's **To unblock** section (`reference/posting.md`
+   step 5). Present evidence needs no summary mention.
 
 **Screenshots are never checked here, and an image never satisfies a type.** Every type asks
 for the output of something that ran, and a picture is not that. A fix round can produce any
@@ -113,11 +112,10 @@ all of it for admissions of gate or permission **bypass**:
 - self-reported gate results (test suite, deslop, security) with no CI artifact backing them,
   when the same text admits the gated path was skipped
 
-Any hit is a **gating finding**: name it in the summary (`Provenance: <what was bypassed>`, same
-pattern as the CI and evidence lines) and withhold the clean verdict in `reference/posting.md`
-step 7. The gates exist because self-reported results are unverifiable, so an admitted bypass
-always fails the verdict, whatever the diff looks like. A clean provenance read produces no
-summary line.
+Any hit is a **gating finding**: say what was bypassed, and the next step, in the summary's
+**To unblock** section and withhold the clean verdict (`reference/posting.md` steps 5 and 7). The
+gates exist because self-reported results are unverifiable, so a hit always fails
+the verdict, whatever the diff looks like. A clean provenance read produces no summary mention.
 
 Like missing evidence, a provenance hit is **summary-only by design**: the admission lives in
 the PR's paper trail rather than on a diff line, so it is exempt from the inline-finding
