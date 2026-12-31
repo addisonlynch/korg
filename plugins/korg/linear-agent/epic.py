@@ -102,7 +102,7 @@ def fingerprint(me, watched, asked):
 def load(path):
     state = json.loads(path.read_text()) if path.exists() else {"seen": None, "pushed": []}
     # pending: questions on their tickets and not pushed yet. refused: what the last pass returned that was not done.
-    state = {"pending": [], "refused": [], "retried": None, "note": None} | state
+    state = {"pending": [], "refused": [], "retried": None, "notes": {}} | state
     today = datetime.datetime.now(datetime.UTC).date().isoformat()
     if state.get("day") != today:
         state |= {"day": today, "runs": 0, "cap_pushed": False}
@@ -189,14 +189,15 @@ def keep_note(text, linear, me, parent, watched, state):
     if not text.strip():
         return
     text = unlinked(text if text.startswith(NOTE) else f"{NOTE}\n\n{text}", watched)
-    if not state["note"]:
-        state["note"] = next((c["id"] for c in watched[parent]["comments"]["nodes"] if is_note(c, me)), None)
-    if state["note"]:
+    notes = state["notes"]  # by parent, since the config can name another epic
+    if parent not in notes:
+        notes |= {parent: c["id"] for c in watched[parent]["comments"]["nodes"] if is_note(c, me)}
+    if parent in notes:
         try:
-            return linear.edit_comment(state["note"], text)
+            return linear.edit_comment(notes[parent], text)
         except RuntimeError:
             log.warning("the note is gone; posting it again")
-    state["note"] = linear.post_comment(linear.issue(parent), text)
+    notes[parent] = linear.post_comment(linear.issue(parent), text)
 
 
 def why_not(issue):

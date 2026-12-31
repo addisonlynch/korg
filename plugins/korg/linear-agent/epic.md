@@ -42,7 +42,7 @@ Edit no ticket that is In Progress, In Review or Ready to Merge.
 ## Asking
 
 Look first for the same question on the ticket, in your note and in {owner}'s answers. If it is there, answered or not, do
-not return it again. These comments are questions {owner} was already sent: {asked}.
+not return it again. These comments are questions already asked of {owner}: {asked}.
 
 `questions` holds only new ones. `body` becomes a comment on the ticket it is about: one question, what you recommend,
 worded so that "yes" accepts it. `ask` is the same in one line of at most 120 characters. The program pushes it to

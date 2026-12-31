@@ -289,6 +289,16 @@ def test_the_note_is_edited_in_place(world):
     assert len(comments) == 1
 
 
+def test_another_epic_gets_its_own_note(world, monkeypatch):
+    world.answer = NOTHING | {"note": "one"}
+    epic.main()
+    monkeypatch.setitem(CONFIG, "epic.parent", "ABC-9")
+    world.answer = NOTHING | {"note": "two"}
+    epic.main()
+    assert world.linear.posts == [("ABC-1", f"{epic.NOTE}\n\none"), ("ABC-9", f"{epic.NOTE}\n\ntwo")]
+    assert world.linear.tickets["ABC-1"]["comments"]["nodes"][0]["body"].endswith("one")
+
+
 def test_a_ticket_that_waited_is_updated_and_then_moved(world):
     world.answer = NOTHING | {"edits": [{"ticket": "ABC-2", "old": "It works.", "new": "It is fast."}], "ready": ["ABC-2"]}
     epic.main()
