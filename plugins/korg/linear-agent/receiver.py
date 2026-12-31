@@ -1,4 +1,4 @@
-"""Receives the Linear agent's session webhooks from Linear and queues them in SQLite; runner.py works the queue."""
+"""Receives webhooks: queues the Linear agent's sessions in SQLite, which runner.py works, and wakes it for the rest."""
 
 import hashlib
 import hmac
@@ -268,7 +268,7 @@ class Linear:
                 )
 
 
-def make_server(address, db_path, secret, owner, linear, healthy):
+def make_server(address, db_path, secret, owner, linear, healthy, github_secret, wake):
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
 
@@ -286,12 +286,18 @@ def make_server(address, db_path, secret, owner, linear, healthy):
             if not re.fullmatch("[0-9]{1,6}", length):
                 return self.answer(400)
             body = self.rfile.read(int(length))
+            if github := self.headers.get("X-Hub-Signature-256"):
+                if not github_secret or not signed(github_secret, body, github.removeprefix("sha256=")):
+                    return self.answer(401)
+                wake("github", self.headers.get("X-GitHub-Event") == "workflow_run")
+                return self.answer(200)
             if not signed(secret, body, self.headers.get("Linear-Signature", "")):
                 return self.answer(401)
             # No age check on webhookTimestamp: Linear's retries come up to six hours later, and a replay is already
             # harmless because events are deduplicated on ids inside the signed body.
             event = json.loads(body)
             if event.get("type") != "AgentSessionEvent":
+                wake("linear", event.get("type") == "Issue")  # it only says when to look: what to do is read from Linear, whoever caused it
                 return self.answer(200)
             try:
                 with closing(connect(db_path)) as db:

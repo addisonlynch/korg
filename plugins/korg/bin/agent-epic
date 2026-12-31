@@ -2,8 +2,8 @@
 # Works an epic, a parent ticket and its children, in one of two ways. As one PR: which children the
 # parent's run builds, in what order (`order`), and whether the pushed branch holds every one of
 # them (`check`); callers trust this instead of the agent's own account. As a PR or a spike's
-# findings per ticket: `pass`, for a timer, moves the tickets along (docs/linear-agent.md, Look
-# after an epic). Env, Config, Exit and the rules below are for `order` and `check`.
+# findings per ticket: `pass`, which the Linear agent's service runs, moves the tickets along
+# (docs/linear-agent.md, Look after an epic). Env, Config, Exit and the rules below are for `order` and `check`.
 #
 # Usage:   agent-epic order <TEAM>-N   the parent's open children, blockers first, one per line
 #          agent-epic check <TEAM>-N   `<ID> done|todo` per child, in order, read from the pushed

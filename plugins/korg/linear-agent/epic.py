@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""One pass over a parent ticket and its children: what `agent-epic pass` runs, for a systemd timer. A Claude session that
+"""One pass over a parent ticket and its children: what `agent-epic pass` and the service run. A Claude session that
 can only read says what should change, and this makes the changes. Setup: docs/linear-agent.md.
 """
 
 import datetime
+import fcntl
 import hashlib
 import http.client
 import json
@@ -23,6 +24,8 @@ log = logging.getLogger("epic")
 
 PASSES_A_DAY = 50
 READY_A_PASS = 3
+OUTSTANDING = 5
+UNDER_WAY = ("Ready", "In Progress", "In Review", "Ready to Merge")
 PASS_LIMIT_S = 1800
 NOTE = "**Manager's note**"
 # Only what reads: a state the session could set would get around READY_A_PASS.
@@ -49,7 +52,7 @@ EPIC = """query($id: String!) { viewer { id } issue(id: $id) {
   children(first: 50) { nodes { identifier } pageInfo { hasNextPage } } } }"""
 TICKET = """query($id: String!) { issue(id: $id) { identifier url title description state { name } assignee { id }
   labels(first: 20) { nodes { name } } children(first: 50) { nodes { identifier state { name } } }
-  inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } }
+  inverseRelations(first: 50) { nodes { type issue { identifier state { name type } } } }
   comments(first: 25, orderBy: updatedAt) { nodes { id body createdAt updatedAt user { id } } } } }"""
 
 
@@ -92,18 +95,29 @@ def is_note(comment, me):
     return (comment["user"] or {}).get("id") == me and comment["body"].startswith(NOTE)
 
 
+def step(issue):
+    """A build's steps from Ready to its merge are one: a pass has nothing to do at any of them."""
+    return "under way" if issue["state"]["name"] in UNDER_WAY else issue["state"]["name"]
+
+
+def is_outstanding(issue):
+    """A Ready ticket that is blocked does not count: what blocks it may be waiting for its place."""
+    waits = any(r["type"] == "blocks" and r["issue"]["state"]["type"] != "completed" for r in issue["inverseRelations"]["nodes"])
+    return issue["state"]["name"] in UNDER_WAY and not (waits and issue["state"]["name"] == "Ready")
+
+
 def fingerprint(me, watched, asked):
-    """Leaves out a pass's own note and questions, which would otherwise start another pass. The agent's other comments
-    count: a spike's findings are one."""
+    """Leaves out a pass's own note and questions, which would otherwise start another. The agent's other comments count: a
+    spike's findings are one."""
     seen = {
         name: [
-            t["state"]["name"],
+            step(t),
             t["title"],
             t["description"],
             t["assignee"],
             sorted(label["name"] for label in t["labels"]["nodes"]),
-            sorted([c["identifier"], c["state"]["name"]] for c in t["children"]["nodes"]),
-            sorted([r["type"], r["issue"]["identifier"], r["issue"]["state"]["name"]] for r in t["inverseRelations"]["nodes"]),
+            sorted([c["identifier"], step(c)] for c in t["children"]["nodes"]),
+            sorted([r["type"], r["issue"]["identifier"], step(r["issue"])] for r in t["inverseRelations"]["nodes"]),
             sorted([c["id"], c["updatedAt"]] for c in t["comments"]["nodes"] if c["id"] not in asked and not is_note(c, me)),
         ]
         for name, t in watched.items()
@@ -257,12 +271,14 @@ def why_not(issue):
 
 
 def make_ready(tickets, linear, parent, watched):
-    moved = 0
+    moved, outstanding = 0, sum(is_outstanding(t) for name, t in watched.items() if name != parent)
     for ticket in dict.fromkeys(tickets):
         if ticket == parent or ticket not in watched:
             log.warning("%s was not moved to Ready: it is not one of the epic's tickets", ticket)
         elif moved == READY_A_PASS:
             log.warning("%s waits for the next pass: this one has moved %s", ticket, moved)
+        elif outstanding + moved >= OUTSTANDING:
+            log.warning("%s waits: %s of the epic's tickets are not merged yet", ticket, outstanding + moved)
         elif reason := why_not(issue := linear.issue(ticket)):
             log.warning("%s was not moved to Ready: %s", ticket, reason)
         else:
@@ -371,12 +387,17 @@ def main():
 
     secrets = read_secrets(Path(os.environ["LINEAR_AGENT_SECRETS"]))
     linear = Linear(secrets["LINEAR_CLIENT_ID"], secrets["LINEAR_CLIENT_SECRET"])
-    path = Path(os.environ["STATE_DIRECTORY"]) / "state.json"
-    state = load(path)
-    try:
-        make_pass(linear, names.values(), url, path, state)
-    finally:  # a question is pushed even when the rest of its pass fails
-        push_pending(url, path, state)
+    path = Path(os.environ["STATE_DIRECTORY"]) / "epic.json"
+    with path.with_suffix(".lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("another pass is running") from None
+        state = load(path)
+        try:
+            make_pass(linear, names.values(), url, path, state)
+        finally:  # a question is pushed even when the rest of its pass fails
+            push_pending(url, path, state)
     if state["pending"]:
         raise SystemExit("a question is on its ticket but was not pushed; the next pass tries again")
 

@@ -95,7 +95,7 @@ agent:
   # Optional. Project-specific steps agent-ticket follows where each says it applies: a skill to
   # load for a ticket label, how to capture evidence, a nudge to post after the PR opens.
   extensions: .korg/agent-ticket.md
-# Optional. Timed passes over one epic (docs/linear-agent.md, Look after an epic). Also requires
+# Optional. An epic the Linear agent looks after (docs/linear-agent.md, Look after an epic). Also requires
 # linear.team, linear.agent and linear.owner.
 epic:
   parent: ABC-1         # its children are the epic too

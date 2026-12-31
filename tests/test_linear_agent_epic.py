@@ -34,7 +34,7 @@ class FakeLinear:
             "identifier": name, "title": name, "assignee": None, "url": f"https://linear.example/{name}", "description": description, "state": {"name": state, "type": "x"},
             "labels": {"nodes": [{"name": label} for label in labels]}, "comments": {"nodes": list(comments)},
             "children": {"nodes": [{"identifier": child, "state": {"name": "Backlog", "type": "backlog"}} for child in children]},
-            "inverseRelations": {"nodes": [{"type": "blocks", "issue": {"identifier": b, "state": {"name": "Backlog", "type": "backlog"}}} for b in blockers]},
+            "inverseRelations": {"nodes": [{"type": "blocks", "issue": {"identifier": b, "state": self.tickets[b]["state"] if b in self.tickets else {"name": "Backlog", "type": "backlog"}}} for b in blockers]},
         }  # fmt: skip
 
     def graphql(self, query, id):
@@ -129,11 +129,11 @@ def test_a_failed_pass_is_made_again(world):
 
 def test_the_day_s_limit_stops_passes_and_is_pushed_once(world, tmp_path):
     state = {"seen": None, "pushed": [], "runs": epic.PASSES_A_DAY, "cap_pushed": False}
-    epic.save(tmp_path / "state.json", epic.load(tmp_path / "state.json") | state)
+    epic.save(tmp_path / "epic.json", epic.load(tmp_path / "epic.json") | state)
     epic.main()
     epic.main()
     assert not world.prompts and len(world.pushes) == 1
-    epic.save(tmp_path / "state.json", state | {"day": "2000-01-01"})
+    epic.save(tmp_path / "epic.json", state | {"day": "2000-01-01"})
     epic.main()
     assert len(world.prompts) == 1
 
@@ -144,14 +144,14 @@ def test_a_question_goes_on_its_ticket_and_is_pushed_once(world, tmp_path):
     epic.main()
     assert world.linear.posts == [("ABC-2", "Which?")]
     assert [(p.data, p.headers["Click"]) for p in world.pushes] == [(b"Which?", "https://linear.example/ABC-2")]
-    assert json.loads((tmp_path / "state.json").read_text())["pushed"] == ["c1"]
+    assert json.loads((tmp_path / "epic.json").read_text())["pushed"] == ["c1"]
 
 
 def test_the_session_is_told_of_questions_that_an_earlier_state_file_holds(world, tmp_path):
-    (tmp_path / "state.json").write_text(json.dumps({"seen": None, "pushed": ["old-question"]}))
+    (tmp_path / "epic.json").write_text(json.dumps({"seen": None, "pushed": ["old-question"]}))
     epic.main()
     assert "old-question" in world.prompts[0] and not world.pushes
-    assert json.loads((tmp_path / "state.json").read_text())["pushed"] == ["old-question"]
+    assert json.loads((tmp_path / "epic.json").read_text())["pushed"] == ["old-question"]
 
 
 def test_a_question_on_another_ticket_is_not_asked(world):
@@ -422,3 +422,45 @@ def test_a_ticket_being_worked_or_outside_the_epic_is_not_edited(world, ticket):
 def test_agent_epic_pass_makes_a_pass(tmp_path):
     done = run("agent-epic", ["pass"], stub_dir(tmp_path, {"korg-config": NO_CONFIG_STUB}), {"CLAUDE_PROJECT_DIR": ""}, cwd=tmp_path)
     assert done.returncode == 1 and ".korg.yml has no epic.parent" in done.stderr
+
+
+def test_a_build_s_own_steps_start_no_pass_but_its_end_does(world):
+    def step(state):
+        world.linear.add("ABC-2", state=state)
+        world.linear.add("ABC-3", blockers=["ABC-2"])
+        world.linear.add("ABC-1", children=["ABC-2"])
+        world.linear.tickets["ABC-1"]["children"]["nodes"][0]["state"] = {"name": state, "type": "x"}
+        epic.main()
+        return len(world.prompts)
+
+    assert [step(state) for state in ("Ready", "In Progress", "In Review", "Done")] == [1, 1, 1, 2]
+
+
+def test_blocked_tickets_in_ready_do_not_keep_out_what_blocks_them(world):
+    waiting = [f"ABC-{n}" for n in range(10, 15)]
+    for name in waiting:
+        world.linear.add(name, state="Ready", blockers=["ABC-2"])
+    world.linear.children += waiting
+    world.answer = NOTHING | {"ready": ["ABC-2"]}
+    epic.main()
+    assert world.linear.moves == ["ABC-2"]
+
+
+def test_no_more_move_than_the_owner_has_room_for(world):
+    waiting = [f"ABC-{n}" for n in range(10, 14)]
+    for name in waiting:
+        world.linear.add(name, state="In Review")
+    world.linear.children += waiting
+    world.answer = NOTHING | {"ready": ["ABC-2", "ABC-3"]}
+    epic.main()
+    assert world.linear.moves == ["ABC-2"]
+
+
+def test_two_passes_do_not_run_at_once(world):
+    def during():
+        with pytest.raises(SystemExit, match="another pass"):
+            epic.main()
+
+    world.during = during
+    epic.main()
+    assert len(world.prompts) == 1
