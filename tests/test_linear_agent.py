@@ -613,6 +613,46 @@ def test_pr_that_cannot_be_merged_goes_back_to_its_builder(tmp_path, db, project
         assert linear.state == "In Review"
 
 
+def ask(db, moved=True):
+    db.execute("insert into sessions values ('q1', 'ABC-1', null, null, 0, 0)")
+    db.execute("insert into asked values ('ABC-1', 'q1', 'Only A, then build it?', ?, '2020')", (moved,))
+
+
+@pytest.mark.parametrize(
+    "children, now, then, offered, state, open_still",
+    [
+        ((), "Needs Human", "build", ["build", "Backlog", "Needs Human", "Done"], "Ready", False),
+        ((), "Needs Human", "Needs Human", ["build", "Backlog", "Needs Human", "Done"], "Needs Human", True),
+        (("ABC-2",), "Backlog", "none", ["none", "build", "Backlog", "Needs Human", "Done", "one PR"], "Backlog", False),
+        ((), "In Review", "none", ["none", "build", "Backlog", "Needs Human", "Done"], "In Review", False),  # moved since it was asked
+    ],
+)
+def test_answer_to_a_question_about_the_epic_reaches_the_planner_with_it(tmp_path, db, project, children, now, then, offered, state, open_still):
+    linear = FakeLinear()
+    linear.add("ABC-2")
+    linear.add("ABC-1", state=now, children=children)
+    ask(db, moved=not children)
+    receiver.receive(db, event("q1", action="prompted", body="yes"), OWNER)
+    answer(tmp_path, ("Written down.", then, ""))
+    work_next(service(tmp_path, linear), db)
+    asked = runs(tmp_path)[0]
+    assert "Only A, then build it?\n\nThe owner wrote: yes" in option(asked, "-p")
+    assert json.loads(option(asked, "--json-schema"))["properties"]["next"]["enum"] == offered
+    assert linear.state == state and linear.tickets["ABC-2"]["state"] == "Backlog"
+    left = db.execute("select asked_at from asked").fetchall()
+    assert bool(left) == open_still and all(row["asked_at"] > "2020" for row in left)
+
+
+def test_question_the_owner_went_past_is_not_brought_up(tmp_path, db, project):
+    linear = FakeLinear()
+    linear.tickets["ABC-1"]["state"] = "In Review"
+    ask(db)
+    receiver.receive(db, event(action="prompted", body="how far?"), OWNER)
+    answer(tmp_path, ("Done.", "none", ""))
+    work_next(service(tmp_path, linear), db)
+    assert "Only A" not in option(runs(tmp_path)[0], "-p")
+
+
 def add_migration(repo, name):
     (repo / "migrations").mkdir(exist_ok=True)
     (repo / "migrations" / name).touch()
@@ -633,7 +673,8 @@ def test_pr_that_clashes_with_a_later_merge_goes_back_to_its_builder(tmp_path, d
     subprocess.run(["git", "checkout", "-q", "main"], cwd=origin, check=True)
     check = """commands:\n  merge_check: 'd=$(ls migrations | cut -c1-4 | uniq -d); echo "twice: $d"; test -z "$d"'\n"""
     (project / ".korg.yml").write_text(check)
-    pr_stub(tmp_path, [("Tests", "success")], headRefOid=head)
+    # Neither a check that runs nor a recent push holds this up.
+    pr_stub(tmp_path, [("Tests", None)], headRefOid=head, updatedAt="2999-01-01T00:00:00Z")
     agent.mend()
     assert receiver.claim(db) is None
     for name in merged_since:
@@ -643,6 +684,77 @@ def test_pr_that_clashes_with_a_later_merge_goes_back_to_its_builder(tmp_path, d
     assert bool(job) == broken
     if broken:
         assert json.loads(job["payload"])["instructions"].endswith("twice: 0002")
+
+
+def clashing(tmp_path, db):
+    """A PR whose merge check fails, and a `gh` that keeps what it is told to set."""
+    linear, agent = built(tmp_path, db)
+    pr_stub(tmp_path)
+    stub = tmp_path / "stubs/gh"
+    write_executable(stub, stub.read_text().replace('case "$*" in', f'case "$*" in "api "*) echo "$GH_TOKEN $*" >> {tmp_path}/statuses ;;'))
+    agent.base, agent.said = "base1", "twice: 0002"
+
+    agent.latest_default, agent.merge_check = lambda: agent.base, lambda *_: agent.said
+    return linear, agent
+
+
+def test_github_shows_a_clash_until_it_is_gone(tmp_path, db, project):
+    (project / ".korg.yml").write_text("commands:\n  merge_check: x\n")
+    _, agent = clashing(tmp_path, db)
+    for said in ("twice: 0002", "twice: 0002", "", ""):
+        agent.said = said
+        agent.mend()
+        db.execute("update jobs set status = 'done'")
+    set_ = (tmp_path / "statuses").read_text().splitlines()
+    assert [line.split(" -f description")[0] for line in set_] == [
+        f"push api repos/{{owner}}/{{repo}}/statuses/abc -f state={state} -f context=merge-check" for state in ("failure", "success")
+    ]
+
+
+def test_only_turns_on_the_same_clash_use_up_the_day_s(tmp_path, db, project):
+    (project / ".korg.yml").write_text("commands:\n  merge_check: x\n")
+    linear, agent = clashing(tmp_path, db)
+    for n in range(runner.MENDS + 1):  # each merge to the default branch brings a new one
+        agent.base = f"base{n}"
+        agent.mend()
+        assert db.execute("update jobs set status = 'done' where status = 'queued'").rowcount == 1
+    for _ in range(runner.MENDS - 1):
+        agent.mend()
+        assert db.execute("update jobs set status = 'done' where status = 'queued'").rowcount == 1
+    assert linear.state == "In Review"
+    agent.mend()
+    assert linear.state == "Needs Human"
+    linear.tickets["ABC-1"]["state"] = "In Review"
+    queue(db, "s1", "ABC-1", "build")  # the owner had it try again
+    db.execute("update jobs set status = 'done'")
+    agent.mend()
+    assert linear.state == "In Review" and jobs(db)[-1] == ("build", "queued")
+
+
+def test_a_merge_check_that_cannot_run_holds_up_no_other_repair(tmp_path, db, project, monkeypatch):
+    (project / ".korg.yml").write_text("commands:\n  merge_check: x\n")
+    _, agent = built(tmp_path, db)
+    pr_stub(tmp_path, [("Tests", "failure")])
+    tried = []
+
+    def slow(*_):
+        tried.append(1)
+        raise RuntimeError("took more than 20 seconds")
+
+    monkeypatch.setattr(agent, "clash", slow)
+    agent.mend()
+    agent.mend()
+    assert len(tried) == 1 and json.loads(receiver.claim(db)["payload"])["instructions"] == "Tests failed (run 0)"
+
+
+def test_a_clash_is_fixed_first_and_beside_two_builds(db):
+    for n in range(1, 6):
+        queue(db, f"s{n}", f"ABC-{n}", "build")
+    assert [claimed(db) for _ in range(3)] == [("s1", "build"), ("s2", "build"), None]
+    db.execute("""update jobs set payload = '{"base": "b"}' where session_id in ('s4', 's5')""")
+    assert [claimed(db) for _ in range(2)] == [("s4", "build"), None]
+    db.execute("update jobs set status = 'done' where session_id = 's1'")
+    assert [claimed(db) for _ in range(2)] == [("s5", "build"), None]
 
 
 OK, BAD = "success", "failure"
@@ -884,8 +996,9 @@ def test_stopped_parent_leaves_its_childrens_prs_alone_whatever_is_said_after(tm
 def test_one_pr_that_cannot_be_read_does_not_hold_up_the_rest(tmp_path, db, project, monkeypatch):
     _, agent = built(tmp_path, db)
     db.execute("insert into builders values ('ABC-2', 'opus', 'c2', null)")
-    prs = [{"headRefName": f"agent/ABC-{n}", "isCrossRepository": False, "labels": [], "updatedAt": "2020"} for n in (2, 1)]
+    prs = [{"headRefName": f"agent/ABC-{n}", "isCrossRepository": False, "labels": [], "updatedAt": "2020", "headRefOid": "abc"} for n in (2, 1)]
     monkeypatch.setattr(runner, "output", lambda *_, **__: json.dumps(prs))
+    monkeypatch.setattr(agent, "merge_check", lambda *_: "")
     monkeypatch.setattr(agent, "broken", lambda pr: "Tests failed")
     agent.mend()  # ABC-2 has no job and no ticket
     assert claimed(db) == ("s1", "build")

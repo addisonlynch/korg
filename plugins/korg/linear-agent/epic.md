@@ -44,14 +44,21 @@ Edit no ticket that is In Progress, In Review or Ready to Merge.
 ## Asking
 
 Look first for the same question on the ticket, in your note and in {owner}'s answers. If it is there, answered or not, do
-not return it again. These comments are questions already asked of {owner}: {asked}.
+not return it again.
 
-`questions` holds only new ones, and one for a ticket at a time: the next waits until {owner} has answered on the ticket.
-`body` becomes a comment on the ticket it is about: one question, what you recommend, worded so that "yes" accepts it.
+`questions` holds only new ones, and one for a ticket at a time: the next waits until the last is answered. `body` opens a
+thread on the ticket it is about, which goes to {owner}, in Needs Human when it was in Backlog: one question, what you recommend, worded so that
+"yes" accepts it, and what follows a yes. {agent}'s planner of that ticket takes the answer, writes what it settles into the
+ticket and moves it on, so say what should be written and whether the ticket is then ready to be built.
 `ask` is the same in one line of at most 120 characters. The program pushes it to {owner}'s phone, through a public
 service, so leave out names of people and customers.
 
-When {owner} answers, act on the answer and write it into the ticket's description where it settles something open.
+These wait for an answer; leave their tickets as they are:
+
+{asked}
+
+When {owner} answered in a comment instead, its ticket is not listed here: act on the answer, and write into the ticket's
+description what it settles.
 
 ## What the last pass returned that was refused
 

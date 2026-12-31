@@ -13,12 +13,14 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import urllib.request
 import uuid
+from contextlib import closing
 from pathlib import Path
 
-from receiver import Linear
-from runner import CRITERIA, ROOT, blockers, config, open_children, open_tab, planned, read_secrets, under_way
+from receiver import NOW, Linear, connect
+from runner import ACTIVE, CRITERIA, ROOT, blockers, config, is_open, open_children, open_tab, planned, read_secrets, under_way
 
 log = logging.getLogger("epic")
 
@@ -53,7 +55,7 @@ EPIC = """query($id: String!) { viewer { id } issue(id: $id) {
 TICKET = """query($id: String!) { issue(id: $id) { identifier url title description state { name } assignee { id }
   labels(first: 20) { nodes { name } } children(first: 50) { nodes { identifier state { name } } }
   inverseRelations(first: 50) { nodes { type issue { identifier state { name type } } } }
-  comments(first: 25, orderBy: updatedAt) { nodes { id body createdAt updatedAt user { id } } } } }"""
+  comments(first: 25, orderBy: updatedAt) { nodes { id body updatedAt user { id } } } } }"""
 
 
 def unlinked(text, watched):
@@ -106,9 +108,9 @@ def is_outstanding(issue):
     return issue["state"]["name"] in UNDER_WAY and not (waits and issue["state"]["name"] == "Ready")
 
 
-def fingerprint(me, watched, asked):
-    """Leaves out a pass's own note and questions, which would otherwise start another. The agent's other comments count: a
-    spike's findings are one."""
+def fingerprint(me, watched):
+    """Leaves out a pass's own note, which would otherwise start another. The agent's other comments count: a spike's
+    findings are one."""
     seen = {
         name: [
             step(t),
@@ -118,7 +120,7 @@ def fingerprint(me, watched, asked):
             sorted(label["name"] for label in t["labels"]["nodes"]),
             sorted([c["identifier"], step(c)] for c in t["children"]["nodes"]),
             sorted([r["type"], r["issue"]["identifier"], step(r["issue"])] for r in t["inverseRelations"]["nodes"]),
-            sorted([c["id"], c["updatedAt"]] for c in t["comments"]["nodes"] if c["id"] not in asked and not is_note(c, me)),
+            sorted([c["id"], c["updatedAt"]] for c in t["comments"]["nodes"] if not is_note(c, me)),
         ]
         for name, t in watched.items()
     }
@@ -126,7 +128,7 @@ def fingerprint(me, watched, asked):
 
 
 def load(path):
-    state = json.loads(path.read_text()) if path.exists() else {"seen": None, "pushed": []}
+    state = json.loads(path.read_text()) if path.exists() else {"seen": None}
     # asked: the ticket and the words of each question. pending: those on their tickets and not pushed yet. refused: what the last pass
     # returned that was not done.
     state = {"asked": [], "pending": [], "refused": [], "retried": None, "notes": {}} | state
@@ -157,14 +159,9 @@ def push(url, title, message, click):
     return True
 
 
-def asked_ids(state):
-    return [*state["pushed"], *(question["id"] for question in state["pending"])]
-
-
 def push_pending(url, path, state):
     for question in list(state["pending"]):
         if push(url, f"{question['ticket']} needs you", question["ask"], question["url"]):
-            state["pushed"].append(question["id"])
             state["pending"].remove(question)
             save(path, state)
 
@@ -173,32 +170,77 @@ def words(text):
     return re.findall(r"\w+", text.lower())
 
 
-def unanswered(comments, asked, me):
-    """Whether the last question on a ticket still waits. An integration's comment has no user and is no answer."""
-    past = [c["createdAt"] for c in comments if c["id"] in asked]
-    replies = [c["updatedAt"] for c in comments if c["user"] and c["user"]["id"] != me]
-    return bool(past) and max(past) > max(replies, default="")
+def service_db():
+    return closing(connect(os.environ["LINEAR_AGENT_DB"]))
 
 
-def ask(questions, linear, me, watched, path, state):
+def open_questions(watched):
+    """What waits for the owner's answer, by ticket."""
+    with service_db() as db:
+        rows = db.execute("select * from asked").fetchall()
+    return {row["ticket"]: row for row in rows if row["ticket"] in watched and is_open(row, watched[row["ticket"]])}
+
+
+def take_comments_as_answers(linear, watched, owner_id):
+    """A comment that mentions nobody reaches no planner, so this pass acts on it: its ticket goes back to Backlog. Returns
+    whether there was one."""
+    answered = [
+        row for ticket, row in open_questions(watched).items()
+        if any(c["user"] and c["user"]["id"] == owner_id and c["updatedAt"] > row["asked_at"] for c in watched[ticket]["comments"]["nodes"])
+    ]  # fmt: skip
+    with service_db() as db:
+        heard = {job["ticket"] for job in db.execute(ACTIVE)}  # its planner has the message, a mention perhaps
+    answered = [row for row in answered if row["ticket"] not in heard]
+    for row in answered:
+        issue = linear.issue(row["ticket"])
+        if row["moved"] and issue["state"]["name"] == "Needs Human":
+            linear.move(issue, "Backlog")
+        with service_db() as db:
+            db.execute("delete from asked where session_id = ?", (row["session_id"],))
+    return bool(answered)
+
+
+def can_hand_over(issue):
+    """Whether a question may move it: not a ticket that the service has or may take, one that waits for the owner for another
+    reason, a finished one, or a parent."""
+    return issue["state"]["name"] == "Backlog" and not open_children(issue)
+
+
+def post_question(ticket, body, moved, linear):
+    """In a new thread of the agent's own, where a plain reply reaches the ticket's planner."""
+    thread, now = linear.open_thread(ticket), time.time()
+    with service_db() as db:  # before the question is there, or the answer could come first
+        db.execute("insert or ignore into sessions (id, ticket, created_at, touched_at) values (?, ?, ?, ?)", (thread, ticket, now, now))
+        db.execute(f"insert or replace into asked values (?, ?, ?, ?, {NOW})", (ticket, thread, body, moved))
+    try:
+        linear.post_activity(thread, {"type": "elicitation", "body": body})
+    except Exception:
+        with service_db() as db:
+            db.execute("delete from asked where session_id = ?", (thread,))
+        raise
+
+
+def ask(questions, linear, watched, path, state):
     """Returns why each question on a ticket outside the epic was not asked. Repeated ones are only logged: an answer starts
     another pass. The session may not know its own question in other words, so a ticket has one open at a time."""
-    refused, asked, posted_on = [], asked_ids(state), set()
-    old = [[name, words(c["body"])] for name, ticket in watched.items() for c in ticket["comments"]["nodes"] if c["id"] in asked]
+    refused, waiting = [], set(open_questions(watched))
     for question in questions:
         ticket, body = question["ticket"], unlinked(question["body"], watched)
         if ticket not in watched:
             refused.append(f"the question on {ticket} was not asked: it is not one of the epic's tickets")
-        elif [ticket, words(body)] in old + state["asked"]:
+        elif [ticket, words(body)] in state["asked"]:
             log.warning("not asked on %s, since it was asked before: %s", ticket, question["ask"])
-        elif ticket in posted_on or unanswered(watched[ticket]["comments"]["nodes"], asked, me):
+        elif ticket in waiting:
             log.warning("not asked on %s, since another question there has no answer yet: %s", ticket, question["ask"])
         else:
-            posted = linear.post_comment(linear.issue(ticket), body)
-            posted_on.add(ticket)
+            moved = can_hand_over(linear.issue(ticket))
+            post_question(ticket, body, moved, linear)
+            waiting.add(ticket)
             state["asked"].append([ticket, words(body)])
-            state["pending"].append({"id": posted, "ticket": ticket, "ask": question["ask"], "url": watched[ticket]["url"]})
-            save(path, state)
+            state["pending"].append({"ticket": ticket, "ask": question["ask"], "url": watched[ticket]["url"]})
+            save(path, state)  # first, so that a failure to move the ticket does not have it asked again
+            issue = linear.issue(ticket)  # again: it can have been moved since
+            linear.move(issue, "Needs Human" if moved and can_hand_over(issue) else None, os.environ["LINEAR_AGENT_OWNER_ID"])
     return refused
 
 
@@ -333,8 +375,10 @@ def make_pass(linear, names, url, path, state):
     parent, team, agent, owner = names
     # Read before the session, so that what changes during it starts the next pass.
     me, watched = read_watched(linear, parent)
-    asked = asked_ids(state)
-    seen = fingerprint(me, watched, asked)
+    linear.read_states(team)
+    if take_comments_as_answers(linear, watched, os.environ["LINEAR_AGENT_OWNER_ID"]):
+        me, watched = read_watched(linear, parent)
+    seen = fingerprint(me, watched)
     if seen == state["seen"]:
         return log.info("nothing changed")
     if state["runs"] >= PASSES_A_DAY:
@@ -347,7 +391,7 @@ def make_pass(linear, names, url, path, state):
 
     prompt = Path(__file__).with_name("epic.md").read_text()
     values = {
-        "agent": agent, "owner": owner, "parent": parent, "cap": str(READY_A_PASS), "outstanding": str(OUTSTANDING), "asked": ", ".join(asked) or "none",
+        "agent": agent, "owner": owner, "parent": parent, "cap": str(READY_A_PASS), "outstanding": str(OUTSTANDING), "asked": "\n".join(f"- {ticket}: {row['body']}" for ticket, row in open_questions(watched).items()) or "- none",
         "others": ", ".join(f"`{ticket}`" for ticket in watched if ticket != parent) or "none",
         "refused": "\n".join(f"- {reason}" for reason in state["refused"]) or "- nothing",
     }  # fmt: skip
@@ -358,12 +402,11 @@ def make_pass(linear, names, url, path, state):
     answer = session(prompt, linear.token, f"{parent} epic", ("LINEAR_AGENT_SECRETS", config("epic.push_url_env")))
     # What it decided was for the epic as it was: a ticket can have been taken out of it, or its owner can have said no.
     _, watched = read_watched(linear, parent)
-    if fingerprint(me, watched, asked) != seen:
+    if fingerprint(me, watched) != seen:
         return log.warning("the epic changed during the pass, so nothing was done; the next pass starts again")
-    linear.read_states(team)
     unedited = edit(answer["edits"], linear, watched)
     # Before the note: it lists them as asked, and the next pass believes it.
-    unasked = ask(answer["questions"], linear, me, watched, path, state)
+    unasked = ask(answer["questions"], linear, watched, path, state)
     # Not before its description has what it waited for.
     make_ready([ticket for ticket in answer["ready"] if ticket not in unedited], linear, parent, watched)
     keep_note(answer["note"], linear, me, parent, watched, state)

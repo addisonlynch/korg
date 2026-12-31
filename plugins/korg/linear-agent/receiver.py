@@ -15,8 +15,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 log = logging.getLogger("linear-agent")
 
-MAX_BUILDS = 2
+MAX_BUILDS = 2  # and one more when it fixes a clash with the default branch
 MAX_CHATS = 1  # no higher: two messages in one thread would resume the same session at once
+
+NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"  # SQL, in the form of Linear's own times
 
 # sessions.id is Linear's agent session id. prior_state is set while the service has the ticket: its state from before,
 # or Needs Human while it is a parent that cannot go on without the owner.
@@ -44,6 +46,14 @@ create table if not exists builders (
     model text not null,
     claude_session_id text not null,
     report text
+);
+-- A pass's last question on each ticket, until the owner answers. moved: whether it put the ticket in Needs Human.
+create table if not exists asked (
+    ticket text primary key,
+    session_id text not null references sessions (id),
+    body text not null,
+    moved integer not null,
+    asked_at text not null
 );
 create table if not exists runs (
     job_id integer not null references jobs (id),
@@ -136,11 +146,15 @@ def claim(db, stopping=()):
                 f" and not exists ({other} o.status = 'running' and o.kind = 'stop') order by j.id",
                 stopping,
             ).fetchone()
-        if job is None and db.execute(f"{running} = 'build'").fetchone()[0] < MAX_BUILDS:
+        builds = db.execute(f"{running} = 'build'").fetchone()[0]
+        if job is None and builds <= MAX_BUILDS:
+            clash = "json_extract(payload, '$.base') is not null"
             job = db.execute(
                 # A build waits for its ticket's messages, which may change it.
                 "select j.id from jobs j join sessions s on s.id = session_id where status = 'queued' and kind = 'build'"
-                f" and not exists ({other} (o.status = 'running' or o.status = 'queued' and o.kind != 'build')) order by j.id"
+                f" and ({clash} or ? < ?)"
+                f" and not exists ({other} (o.status = 'running' or o.status = 'queued' and o.kind != 'build')) order by {clash} desc, j.id",
+                (builds, MAX_BUILDS),
             ).fetchone()
         if job is None:
             return None
@@ -244,7 +258,8 @@ class Linear:
         self.graphql(query, id=comment_id, input={"body": body})
 
     def move(self, issue, state, assignee=None):
-        fields = {"stateId": self.states[state]}
+        """No state leaves the ticket in its own: setting it again could undo a move made since it was read."""
+        fields = {"stateId": self.states[state]} if state else {}
         if assignee:
             fields["assigneeId"] = assignee
             if (issue["assignee"] or {}).get("id") == assignee:  # Linear tells them only when the assignee changes

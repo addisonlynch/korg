@@ -22,7 +22,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-from receiver import MAX_BUILDS, Linear, claim, connect, delegated, make_server
+from receiver import MAX_BUILDS, NOW, Linear, claim, connect, delegated, make_server
 
 log = logging.getLogger("linear-agent")
 
@@ -162,6 +162,11 @@ def blockers(issue):
     return [link for link in links if link["state"]["type"] != "completed" and link["identifier"] not in children]
 
 
+def is_open(question, issue):
+    """Whether a pass's question still waits. The owner who moved a ticket out of Needs Human went on without answering."""
+    return not question["moved"] or issue["state"]["name"] == "Needs Human"
+
+
 def under_way(issue):
     return issue["state"]["type"] == "started" and issue["state"]["name"] != "Needs Human"
 
@@ -240,6 +245,7 @@ class Runner:
         self.passed = time.time()  # when the loop last got through a pass
         self.refused = set()  # tickets Linear would not let this move: starting one again would only fail again
         self.notes = {}  # a parent's ticket: why it was last said to be stuck
+        self.checked = {}  # a PR's ticket: its head, the default branch's, and what the merge check found in the two
 
     def sql(self, query, *args):
         with closing(connect(self.db_path)) as db:
@@ -369,30 +375,73 @@ class Runner:
         tickets = self.branches()
         fields = "headRefName,headRefOid,isCrossRepository,labels,mergeable,updatedAt"
         quiet = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - QUIET_S))
-        for pr in json.loads(output(["gh", "pr", "list", "--limit", "100", "--json", fields], timeout=20)):
+        prs = json.loads(output(["gh", "pr", "list", "--limit", "100", "--json", fields], timeout=20))
+        base = None
+        if config("commands.merge_check"):
+            try:
+                base = self.latest_default()
+            except Exception:  # the PRs' other troubles do not wait for it
+                log.exception("could not fetch the default branch, so no PR is held to the merge check now")
+                self.look_again("pulls")
+        for pr in prs:
             ticket = tickets.get(pr["headRefName"])
             kept = pr["isCrossRepository"] or any(label["name"] == "no-auto-review" for label in pr["labels"])
-            if ticket and not kept and pr["updatedAt"] < quiet and not self.active(ticket):
+            if ticket and not kept and (base or pr["updatedAt"] < quiet) and not self.active(ticket):
                 try:
-                    self.mend_pr(ticket, pr)
+                    self.mend_pr(ticket, pr, pr["updatedAt"] < quiet, base)
                 except Exception:  # one PR must not hold up the rest
                     log.exception("%s: could not look at its PR; the next look tries again", ticket)
                     self.look_again("pulls")
 
-    def mend_pr(self, ticket, pr):
-        past = self.sql(
-            "select kind, json_extract(payload, '$.mend') and j.created_at > ? recent from jobs j join sessions s on s.id = session_id"
-            " where ticket = ? and (kind = 'stop' or kind = 'build' and status = 'done') order by j.id desc limit ?",
-            time.time() - 86_400, ticket, MENDS,
-        )  # fmt: skip
-        if past[0]["kind"] == "stop" or self.linear.issue(ticket)["state"]["name"] != "In Review" or not (broken := self.broken(pr)):
+    def latest_default(self):
+        # Two fetches at once fail, and one can be a build's. That one has no time limit, and this thread must not wait for it.
+        if not self.worktrees.acquire(timeout=20):
+            raise RuntimeError("a build is still preparing its worktree")
+        try:
+            output(["git", "fetch", "origin"], timeout=20)
+        finally:
+            self.worktrees.release()
+        return git("rev-parse", "origin/HEAD")
+
+    def mend_pr(self, ticket, pr, quiet, base):
+        head = pr["headRefOid"]
+        ended = "from jobs j join sessions s on s.id = session_id where ticket = ? and (kind = 'stop' or kind = 'build' and status = 'done')"
+        last = self.sql(f"select kind {ended} order by j.id desc limit 1", ticket)
+        if last[0]["kind"] == "stop" or self.linear.issue(ticket)["state"]["name"] != "In Review":
             return
+        # A clash does not wait for the PR's checks: they passed or will pass on what cannot be merged.
+        clash = base and self.merge_check(ticket, head, base)
+        if base:
+            self.flag(head, clash)
+        if not (broken := clash or quiet and self.broken(pr)):
+            return
+        # Each merge to the default branch can bring a new clash, so of the turns on clashes only those on this same one count.
+        base = base if clash else None
+        past = self.sql(
+            f"select json_extract(payload, '$.mend') and j.created_at > ? recent {ended}"
+            " and (json_extract(payload, '$.base') is ? or json_extract(payload, '$.mend') is null) order by j.id desc limit ?",
+            time.time() - 86_400, ticket, base, MENDS,
+        )  # fmt: skip
         sid = self.thread(ticket)
         if [job["recent"] for job in past] == [True] * MENDS:
             self.settle(self.session(sid), "Needs Human", ("In Review",))
             self.say(sid, "elicitation", f"I went back to this PR {MENDS} times in a day, and it still cannot be merged: {broken}. Reply to have me try again.")
         else:
-            self.queue(sid, "build", since="In Review", mend=True, instructions=broken)
+            self.queue(sid, "build", since="In Review", mend=True, instructions=broken, base=base)
+
+    def flag(self, head, clash):
+        """Show on GitHub that a PR clashes, since its own checks still pass."""
+        key = f"clash:{head}"
+        if bool(clash) == bool(self.sql("select 1 from events where key = ?", key)):
+            return
+        state, text = ("failure", "It clashes with what was merged since") if clash else ("success", "It no longer clashes")
+        command = ["gh", "api", f"repos/{{owner}}/{{repo}}/statuses/{head}", "-f", f"state={state}", "-f", "context=merge-check", "-f", f"description={text}"]
+        try:
+            output(command, timeout=20, env=os.environ | {"GH_TOKEN": self.push_token})
+        except (OSError, subprocess.SubprocessError) as e:  # an older token cannot write statuses
+            log.warning("could not set the merge-check status of %s: %s", head, getattr(e, "stderr", None) or e)
+        else:
+            self.sql("insert into events values (?)" if clash else "delete from events where key = ?", key)
 
     def broken(self, pr):
         """What keeps a PR from being merged; empty when nothing does, or while a check still runs."""
@@ -409,22 +458,25 @@ class Runner:
         for name, run in latest.items():
             if run["conclusion"] in (*FAILED, "cancelled"):
                 found.append(f"{name} {'was cancelled' if run['conclusion'] == 'cancelled' else 'failed'} (run {run['databaseId']})")
-        return ", ".join(found) or self.merge_check(pr["headRefOid"])
+        return ", ".join(found)
 
-    def merge_check(self, head):
+    def merge_check(self, ticket, head, base):
         """What `commands.merge_check` finds in the PR merged with the default branch, which can have moved since its checks ran."""
-        if not (check := config("commands.merge_check")):
-            return ""
-        # Two fetches at once fail, and one can be a build's. That one has no time limit, and this thread must not wait for it.
-        if not self.worktrees.acquire(timeout=20):
-            raise RuntimeError("a build is still preparing its worktree")
+        if self.checked.get(ticket, ())[:2] != (head, base):
+            self.checked[ticket] = head, base, ""  # first, so that a check that takes too long is not run at every look
+            self.checked[ticket] = head, base, self.clash(config("commands.merge_check"), head, base)
+        return self.checked[ticket][2]
+
+    def clash(self, check, head, base):
         try:
-            output(["git", "fetch", "origin"], timeout=20)
-        finally:
-            self.worktrees.release()
-        if not (said := self.failure(check, git("merge-tree", "--write-tree", "origin/HEAD", head))):
+            merged = git("merge-tree", "--write-tree", base, head)
+        except subprocess.CalledProcessError as e:
+            if e.returncode == 1:  # a conflict, which GitHub reports itself
+                return ""
+            raise
+        if not (said := self.failure(check, merged)):
             return ""
-        if self.failure(check, "origin/HEAD"):
+        if self.failure(check, base):
             log.warning("the default branch itself fails `%s`, so no PR is held to it", check)
             return ""
         return f"merged with the default branch, it fails `{check}`: {said}"
@@ -690,7 +742,9 @@ class Runner:
             follow = PLANNER_NEXT[1:]
         else:
             self.refused.discard(ticket)
-            message, follow = self.hear(session, payload, job, issue)
+            questions = self.sql("select * from asked where ticket = ?", ticket)
+            question = next((q for q in questions if q["session_id"] == sid or is_open(q, issue)), None)
+            message, follow = self.hear(session, payload, job, issue, question)
         for row in self.sql("select report from builders where ticket = ? and report is not null", ticket):
             message = f"The builder's latest report: {row['report']}\n\n{message}"
         claude_id = session["claude_session_id"] or str(uuid.uuid4())
@@ -699,6 +753,10 @@ class Runner:
         if result is None:
             return
         then = result["next"]
+        if not (ready or check) and question:
+            # Still open, it waits for something later than this message, which can be a comment that a pass would take for the answer.
+            keep = f"update asked set asked_at = {NOW}" if then == "Needs Human" else "delete from asked"
+            self.sql(f"{keep} where session_id = ?", question["session_id"])
         self.answer(sid, result)
         if check or ready and then != "build":
             persist(self.settle, session, then)
@@ -712,7 +770,7 @@ class Runner:
 
     reply = start
 
-    def hear(self, session, payload, job, issue):
+    def hear(self, session, payload, job, issue, question):
         """What to tell the planner about the owner's message, and what may follow it."""
         sid, ticket, follow = session["id"], session["ticket"], PLANNER_NEXT
         if words := self.owner_words(payload):
@@ -724,6 +782,17 @@ class Runner:
         message += f"\n\nThe ticket is in {issue['state']['name']}."
         if open_children(issue):
             follow = [*follow, "one PR"]
+        if question:
+            message = (
+                f"You asked the owner this, from a look over the epic that the ticket is in:\n{question['body']}\n\n{message}\n\n"
+                "When they answered it, write what that settles into the ticket: whoever looks over the epic next reads the ticket"
+                " and never this thread. Then do what your question said would follow."
+            )
+            if open_children(issue):
+                message += ' That is "none" here, unless they ask for more: "build" and "Backlog" would move its children too.'
+            elif question["moved"] and issue["state"]["name"] == "Needs Human":  # and must not stay there once it is answered
+                message += ' "Backlog" when it is not to be built yet, and "Needs Human" while the question is still open.'
+                follow = [then for then in follow if then != "none"]
         # A message can change what a waiting turn on the PR should do, or call it off.
         queued = self.sql(f"{ACTIVE} and session_id = ? and status = 'queued' and coalesce(json_extract(payload, '$.ready'), json_extract(payload, '$.mend')) is null and kind = 'build'", sid)  # fmt: skip
         if waiting := [row["id"] for row in queued if row["id"] not in self.interrupted]:
