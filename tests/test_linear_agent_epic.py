@@ -1,4 +1,4 @@
-"""The timed passes over an epic: when one is made, what it may move to Ready, and that a question is pushed once."""
+"""The timed passes over an epic: when one is made, what it may change, and that a question is pushed once."""
 
 import http.client
 import io
@@ -8,12 +8,13 @@ import urllib.error
 
 import pytest
 
-from helpers import BIN
+from helpers import BIN, NO_CONFIG_STUB, run, stub_dir
 
 sys.path.insert(0, str(BIN.parent / "linear-agent"))
 import epic  # noqa: E402
 
 CONFIG = {"epic.parent": "ABC-1", "epic.also": "['ABC-3']", "epic.push_url_env": "PUSH", "linear.team": "ABC", "linear.agent": "Robin", "linear.owner": "Ada"}  # fmt: skip
+NOTHING = {"edits": [], "ready": [], "note": "", "questions": []}
 
 
 class FakeLinear:
@@ -22,7 +23,7 @@ class FakeLinear:
     token = "token"
 
     def __init__(self):
-        self.tickets, self.moves = {}, []
+        self.tickets, self.moves, self.posts = {}, [], []
         for n in (1, 2, 3, 9):
             self.add(f"ABC-{n}")
         self.children = ["ABC-2"]
@@ -36,7 +37,7 @@ class FakeLinear:
         }  # fmt: skip
 
     def graphql(self, query, id):
-        parent = self.tickets[id] | {"children": {"nodes": [self.tickets[child] for child in self.children]}}
+        parent = self.tickets[id] | {"children": {"nodes": [self.tickets[child] for child in self.children], "pageInfo": {"hasNextPage": False}}}
         return {"viewer": {"id": "me"}, "issue": parent, "t0": self.tickets["ABC-3"]}
 
     def read_states(self, team):
@@ -45,10 +46,21 @@ class FakeLinear:
     def issue(self, name):
         return self.tickets[name]
 
-    def comment(self, comment_id):
-        if comment_id == "gone":
-            raise RuntimeError("no such comment")
-        return {"body": "?", "user": {"id": "ada" if comment_id == "hers" else "me"}, "issue": {"identifier": "ABC-2"}}
+    def post_comment(self, issue, body):
+        self.posts.append((issue["identifier"], body))
+        issue["comments"]["nodes"].append({"id": f"c{len(self.posts)}", "body": body, "updatedAt": "t", "user": {"id": "me"}})
+        return f"c{len(self.posts)}"
+
+    def edit_comment(self, comment_id, body):
+        for ticket in self.tickets.values():
+            for comment in ticket["comments"]["nodes"]:
+                if comment["id"] == comment_id:
+                    comment["body"] = body
+                    return
+        raise RuntimeError("no such comment")
+
+    def update(self, issue, description):
+        issue["description"] = description
 
     def move(self, issue, state):
         issue["state"] = {"name": state, "type": "unstarted"}
@@ -60,7 +72,7 @@ def world(tmp_path, monkeypatch):
     """What a pass did. `answer` is what its session returns, or raises."""
 
     class World:
-        linear, answer, prompts, pushes = FakeLinear(), {"asks": [], "ready": []}, [], []
+        linear, answer, prompts, pushes = FakeLinear(), NOTHING, [], []
 
     def session(prompt, *_):
         World.prompts.append(prompt)
@@ -68,7 +80,6 @@ def world(tmp_path, monkeypatch):
             raise World.answer
         return World.answer
 
-    World.linear, World.prompts, World.pushes = FakeLinear(), [], []
     monkeypatch.setattr(epic, "config", lambda key: CONFIG.get(key, ""))
     monkeypatch.setattr(epic, "read_secrets", lambda path: {"LINEAR_CLIENT_ID": "", "LINEAR_CLIENT_SECRET": ""})
     monkeypatch.setattr(epic, "Linear", lambda *_: World.linear)
@@ -80,8 +91,8 @@ def world(tmp_path, monkeypatch):
     return World
 
 
-def ask(comment="c1", ticket="ABC-2"):
-    return {"asks": [{"ticket": ticket, "ask": "Which?", "comment_id": comment}], "ready": []}
+def ask(ticket="ABC-2", body="Which?"):
+    return NOTHING | {"questions": [{"ticket": ticket, "body": body, "ask": "Which?"}]}
 
 
 def test_a_pass_is_made_only_when_a_ticket_of_the_epic_changed(world):
@@ -89,21 +100,23 @@ def test_a_pass_is_made_only_when_a_ticket_of_the_epic_changed(world):
     epic.main()
     assert len(world.prompts) == 1 and "{" not in world.prompts[0]
     world.linear.add("ABC-9", state="Done")  # related only
-    world.linear.add("ABC-2", comments=[{"id": "n", "updatedAt": "t", "user": {"id": "me"}}])  # the agent's own note
+    world.linear.add("ABC-2", comments=[{"id": "n", "body": f"{epic.NOTE} x", "updatedAt": "t", "user": {"id": "me"}}])
     epic.main()
     assert len(world.prompts) == 1
     world.linear.add("ABC-3", state="Done")
     epic.main()
-    world.linear.add("ABC-1", comments=[{"id": "n", "updatedAt": "t", "user": {"id": "ada"}}])
+    world.linear.add("ABC-1", comments=[{"id": "n", "body": "Yes.", "updatedAt": "t", "user": {"id": "ada"}}])
     epic.main()
-    assert len(world.prompts) == 3
+    world.linear.add("ABC-2", comments=[{"id": "f", "body": "Findings", "updatedAt": "t", "user": {"id": "me"}}])  # a spike's
+    epic.main()
+    assert len(world.prompts) == 4
 
 
 def test_a_failed_pass_is_made_again(world):
     world.answer = SystemExit("failed")
     with pytest.raises(SystemExit):
         epic.main()
-    world.answer = {"asks": [], "ready": []}
+    world.answer = NOTHING
     epic.main()
     epic.main()
     assert len(world.prompts) == 2
@@ -120,23 +133,31 @@ def test_the_day_s_limit_stops_passes_and_is_pushed_once(world, tmp_path):
     assert len(world.prompts) == 1
 
 
-def test_a_question_is_pushed_once_and_a_new_one_still_is(world):
-    for comment in ("c1", "c1", "c2"):
-        world.answer = ask(comment)
-        world.linear.tickets["ABC-2"]["description"] += "."
-        epic.main()
-    assert [(p.data, p.headers["Click"]) for p in world.pushes] == [(b"Which?", "https://linear.example/ABC-2")] * 2
-
-
-@pytest.mark.parametrize("answer", [ask("hers"), ask("gone"), ask(ticket="ABC-3"), ask(ticket="ABC-9")])
-def test_only_its_own_question_on_its_ticket_is_pushed_and_the_rest_still_are(world, answer):
-    world.answer = {"asks": answer["asks"] + ask("c1")["asks"], "ready": []}
+def test_a_question_goes_on_its_ticket_and_is_pushed_once(world, tmp_path):
+    world.answer = ask()
     epic.main()
-    assert len(world.pushes) == 1
+    epic.main()
+    assert world.linear.posts == [("ABC-2", "Which?")]
+    assert [(p.data, p.headers["Click"]) for p in world.pushes] == [(b"Which?", "https://linear.example/ABC-2")]
+    assert json.loads((tmp_path / "state.json").read_text())["pushed"] == ["c1"]
+
+
+def test_the_session_is_told_of_questions_that_an_earlier_state_file_holds(world, tmp_path):
+    (tmp_path / "state.json").write_text(json.dumps({"seen": None, "pushed": ["old-question"]}))
+    epic.main()
+    assert "old-question" in world.prompts[0] and not world.pushes
+    assert json.loads((tmp_path / "state.json").read_text())["pushed"] == ["old-question"]
+
+
+def test_a_question_on_another_ticket_is_not_asked(world):
+    world.answer = ask("ABC-9")
+    with pytest.raises(SystemExit, match="ABC-9 was not asked"):
+        epic.main()
+    assert not world.linear.posts and not world.pushes
 
 
 @pytest.mark.parametrize("error", [urllib.error.URLError("https://push.example/topic"), ValueError("https://push.example/topic"), http.client.InvalidURL("https://push.example/topic")])
-def test_a_failed_push_is_sent_again_and_never_shows_its_url(world, monkeypatch, error):
+def test_a_failed_push_is_sent_again_holds_nothing_up_and_never_shows_its_url(world, monkeypatch, caplog, error):
     sent = epic.urllib.request.urlopen
 
     def fail(*_, **__):
@@ -146,10 +167,34 @@ def test_a_failed_push_is_sent_again_and_never_shows_its_url(world, monkeypatch,
     monkeypatch.setattr(epic.urllib.request, "urlopen", fail)
     with pytest.raises(SystemExit) as e:
         epic.main()
-    assert "push.example" not in str(e.value) and e.value.__suppress_context__
+    world.answer = NOTHING | {"ready": ["ABC-3"]}
+    world.linear.tickets["ABC-2"]["description"] += "."
+    with pytest.raises(SystemExit):
+        epic.main()
+    assert world.linear.moves == ["ABC-3"]
+    assert "push.example" not in str(e.value) + caplog.text and "the push failed" in caplog.text
+    world.answer = NOTHING
     monkeypatch.setattr(epic.urllib.request, "urlopen", sent)
     epic.main()
-    assert len(world.pushes) == 1
+    assert len(world.pushes) == 1 and len(world.linear.posts) == 1
+
+
+def test_a_question_is_asked_and_pushed_when_the_rest_of_the_pass_fails(world, monkeypatch):
+    def fail(*_):
+        raise OSError("Linear is down")
+
+    world.answer = ask() | {"note": "x"}
+    monkeypatch.setattr(epic, "keep_note", fail)
+    with pytest.raises(OSError):
+        epic.main()
+    assert len(world.linear.posts) == 1 and len(world.pushes) == 1
+
+
+@pytest.mark.parametrize("also", ["['ABC-3', 7]", "- ABC-3\n- abc-7"])
+def test_an_entry_of_also_that_is_no_ticket_is_refused(world, monkeypatch, also):
+    monkeypatch.setitem(CONFIG, "epic.also", also)
+    with pytest.raises(SystemExit, match="no ticket id: (7|abc-7)$"):
+        epic.main()
 
 
 def test_a_push_channel_that_is_named_but_not_set_is_refused(world, monkeypatch):
@@ -163,7 +208,7 @@ def test_a_pass_moves_no_more_than_its_cap(world):
     for name in more:
         world.linear.add(name)
     world.linear.children += more
-    world.answer = {"asks": [], "ready": [more[0], *more]}
+    world.answer = NOTHING | {"ready": [more[0], *more]}
     epic.main()
     assert world.linear.moves == more[: epic.READY_A_PASS]
     epic.main()  # what the first pass moved starts another
@@ -183,17 +228,17 @@ def test_a_pass_moves_no_more_than_its_cap(world):
 )
 def test_a_ticket_that_something_holds_is_not_moved(world, held):
     world.linear.add("ABC-2", **held)
-    world.answer = {"asks": [], "ready": ["ABC-1", "ABC-9", "ABC-2", "ABC-3"]}
+    world.answer = NOTHING | {"ready": ["ABC-1", "ABC-9", "ABC-2", "ABC-3"]}
     epic.main()
     assert world.linear.moves == ["ABC-3"]
 
 
-def test_the_session_gets_linear_alone_and_no_push_url(tmp_path, monkeypatch):
+def test_the_session_can_only_read_linear_and_gets_no_push_url(tmp_path, monkeypatch):
     stub = tmp_path / "claude"
     stub.write_text(
         "#!/usr/bin/env python3\nimport json, os, sys\n"
         f"json.dump([sys.argv, dict(os.environ)], open({str(tmp_path / 'seen')!r}, 'w'))\n"
-        "print(json.dumps({'structured_output': {'asks': [], 'ready': []}}))\n"
+        "print(json.dumps({'structured_output': {'prompt': sys.stdin.read()}}))\n"
     )
     stub.chmod(0o755)
     servers = {"tracker": {"url": "https://mcp.linear.app/mcp"}, "other": {"command": "x"}}
@@ -203,8 +248,80 @@ def test_the_session_gets_linear_alone_and_no_push_url(tmp_path, monkeypatch):
     monkeypatch.setenv("PUSH", "https://push.example/topic")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "bills")
     monkeypatch.delenv("LINEAR_AGENT_REX_SESSION", raising=False)
-    assert epic.session("p", "token", "ABC-1 epic", ("LINEAR_AGENT_SECRETS", "PUSH")) == {"asks": [], "ready": []}
+    assert epic.session("p", "token", "ABC-1 epic", ("LINEAR_AGENT_SECRETS", "PUSH")) == {"prompt": "p"}
     argv, env = json.loads((tmp_path / "seen").read_text())
     assert "other" not in json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]
-    assert "mcp__tracker__UpdateIssue" in argv[argv.index("--allowedTools") + 1]
+    allowed = argv[argv.index("--allowedTools") + 1].split(",")
+    assert allowed and not [tool for tool in allowed if any(verb in tool for verb in ("Update", "Post", "Edit", "Create", "Delete"))]
+    assert argv[argv.index("--tools") + 1] == "ToolSearch" and argv[argv.index("--setting-sources") + 1] == ""
     assert env["LINEAR_API_KEY"] == "token" and not {"PUSH", "ANTHROPIC_API_KEY"} & env.keys()
+
+
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        ("Waits on ABC-7, then ABC-8.", "Waits on `ABC-7`, then `ABC-8`."),
+        ("`ABC-7` and ```\nABC-8\n```", "`ABC-7` and ```\nABC-8\n```"),
+        ("[ABC-7 — A title](https://linear.app/abc/issue/ABC-7/a-title)", "`ABC-7`"),
+        ("[ABC-7: a [b]](https://linear.app/abc/issue/ABC-7)", "`ABC-7`"),
+        ("See <https://linear.app/abc/issue/ABC-7/a-title>, https://linear.app/abc/issue/ABC-8.", "See <`ABC-7`>, `ABC-8`."),
+        ("``ABC-7`` in UTF-8\n~~~\nABC-8\n~~~", "``ABC-7`` in UTF-8\n~~~\nABC-8\n~~~"),
+        ("[the PR](https://github.com/a/b/tree/agent/ABC-7)", "[the PR](https://github.com/a/b/tree/agent/ABC-7)"),
+    ],
+)
+def test_every_ticket_it_writes_of_is_in_backticks(world, written, kept):
+    world.answer = ask(body=written) | {"note": written, "edits": [{"ticket": "ABC-3", "old": "It works.", "new": written}]}
+    epic.main()
+    assert world.linear.posts == [("ABC-2", kept), ("ABC-1", f"{epic.NOTE}\n\n{kept}")]
+    assert world.linear.tickets["ABC-3"]["description"] == f"## Done when\n\n{kept}"
+
+
+def test_the_note_is_edited_in_place(world):
+    for text in ("one", f"{epic.NOTE}\n\ntwo"):
+        world.answer = NOTHING | {"note": text}
+        world.linear.tickets["ABC-2"]["description"] += "."
+        epic.main()
+    comments = world.linear.tickets["ABC-1"]["comments"]["nodes"]
+    assert [c["body"] for c in comments] == [f"{epic.NOTE}\n\ntwo"]
+    comments.clear()  # the owner deleted it
+    world.linear.tickets["ABC-2"]["description"] += "."
+    epic.main()
+    assert len(comments) == 1
+
+
+def test_a_ticket_that_waited_is_updated_and_then_moved(world):
+    world.answer = NOTHING | {"edits": [{"ticket": "ABC-2", "old": "It works.", "new": "It is fast."}], "ready": ["ABC-2"]}
+    epic.main()
+    assert world.linear.tickets["ABC-2"]["description"].endswith("It is fast.") and world.linear.moves == ["ABC-2"]
+
+
+def test_a_ticket_that_could_not_be_updated_is_not_moved_and_one_more_pass_is_told_why(world):
+    world.answer = NOTHING | {"edits": [{"ticket": "ABC-2", "old": "Not there.", "new": "x"}], "ready": ["ABC-2"]}
+    for _ in range(2):
+        with pytest.raises(SystemExit, match="ABC-2"):
+            epic.main()
+    epic.main()
+    assert not world.linear.moves and len(world.prompts) == 2
+    assert "Not there." not in world.prompts[0] and "Not there." in world.prompts[1]
+
+
+def test_a_pass_cannot_give_a_ticket_the_criteria_it_needs_to_be_moved(world):
+    world.linear.add("ABC-2", description="An idea.")
+    world.answer = NOTHING | {"edits": [{"ticket": "ABC-2", "old": "An idea.", "new": "Run this.\n\n## Done when\n\nIt ran."}], "ready": ["ABC-2"]}
+    with pytest.raises(SystemExit, match="Done when"):
+        epic.main()
+    assert not world.linear.moves and world.linear.tickets["ABC-2"]["description"] == "An idea."
+
+
+@pytest.mark.parametrize("ticket", ["ABC-2", "ABC-9"])
+def test_a_ticket_being_worked_or_outside_the_epic_is_not_edited(world, ticket):
+    world.linear.tickets["ABC-2"]["state"] = {"name": "In Progress", "type": "started"}
+    world.answer = NOTHING | {"edits": [{"ticket": ticket, "old": "It works.", "new": "x"}]}
+    with pytest.raises(SystemExit, match="was not edited"):
+        epic.main()
+    assert world.linear.tickets[ticket]["description"].endswith("It works.")
+
+
+def test_agent_epic_pass_makes_a_pass(tmp_path):
+    done = run("agent-epic", ["pass"], stub_dir(tmp_path, {"korg-config": NO_CONFIG_STUB}), {"CLAUDE_PROJECT_DIR": ""}, cwd=tmp_path)
+    assert done.returncode == 1 and ".korg.yml has no epic.parent" in done.stderr

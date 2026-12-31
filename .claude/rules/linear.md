@@ -21,6 +21,7 @@ Never point CI at a personal key, and never use the app credentials interactivel
 
 Render every work-item identifier as a hyperlink, never plain text. Look the ticket up first
 so the link text is accurate: `[<ID> — Title](https://linear.app/<linear.workspace>/issue/<ID>/)`.
+The exception is what `agent-epic pass` writes: ids as code, since Linear relates a ticket to each one it links.
 
 ## Acceptance criteria on code-change work items
 
@@ -55,5 +56,5 @@ ticket on a git event.
   (`docs/linear-agent.md`) works, in a project that runs one: the service moves it.
 - An autonomous path handing work to a human sets **Needs Human** and assigns the owner in one
   `save_issue` call: the assignment is what notifies them.
-- Humans own everything else: what goes in **Ready**, by hand or by asking a skill or the Linear
-  agent, Ready to Merge, Canceled, and the merge.
+- Humans own everything else: what goes in **Ready**, by hand, by asking a skill or the Linear
+  agent, or by naming an epic in `epic.parent` for `agent-epic pass` to move along, Ready to Merge, Canceled, and the merge.

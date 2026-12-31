@@ -233,7 +233,15 @@ class Linear:
         return opened["agentSessionCreateOnIssue"]["agentSession"]["id"]
 
     def comment(self, comment_id):
-        return self.graphql("query($id: String!) { comment(id: $id) { body user { id } issue { identifier } } }", id=comment_id)["comment"]
+        return self.graphql("query($id: String!) { comment(id: $id) { body user { id } } }", id=comment_id)["comment"]
+
+    def post_comment(self, issue, body):
+        query = "mutation($input: CommentCreateInput!) { commentCreate(input: $input) { comment { id } } }"
+        return self.graphql(query, input={"issueId": issue["id"], "body": body})["commentCreate"]["comment"]["id"]
+
+    def edit_comment(self, comment_id, body):
+        query = "mutation($id: String!, $input: CommentUpdateInput!) { commentUpdate(id: $id, input: $input) { success } }"
+        self.graphql(query, id=comment_id, input={"body": body})
 
     def move(self, issue, state, assignee=None):
         fields = {"stateId": self.states[state]}

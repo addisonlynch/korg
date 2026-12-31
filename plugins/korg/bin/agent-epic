@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Epic mode's deterministic half: which children a parent ticket's run builds, in what order
-# (`order`), and whether the pushed branch holds every one of them (`check`). Callers trust this
-# instead of the agent's own account.
+# Works an epic, a parent ticket and its children, in one of two ways. As one PR: which children the
+# parent's run builds, in what order (`order`), and whether the pushed branch holds every one of
+# them (`check`); callers trust this instead of the agent's own account. As a PR or a spike's
+# findings per ticket: `pass`, for a timer, moves the tickets along (docs/linear-agent.md, Look
+# after an epic). Env, Config, Exit and the rules below are for `order` and `check`.
 #
 # Usage:   agent-epic order <TEAM>-N   the parent's open children, blockers first, one per line
 #          agent-epic check <TEAM>-N   `<ID> done|todo` per child, in order, read from the pushed
 #                                      origin/agent/<TEAM>-N
+#          agent-epic pass              one pass over the epic .korg.yml names
 # Env:     LINEAR_API_KEY
 # Config:  linear.team
 # Exit:    0 the order printed / every child done
@@ -28,10 +31,13 @@ set -uo pipefail
 MAX_CHILDREN=4
 WIP='WIP — bailed'
 
+if [ "$*" = pass ]; then
+  exec python3 "$(dirname "$(realpath "$0")")/../linear-agent/epic.py"
+fi
 mode="${1:-}"
 t="${2:-}"
 if [[ ! "$mode" =~ ^(order|check)$ ]] || [ -z "$t" ]; then
-  echo "usage: agent-epic order|check <TEAM>-N" >&2
+  echo "usage: agent-epic order|check <TEAM>-N, or agent-epic pass" >&2
   exit 2
 fi
 [ -n "${LINEAR_API_KEY:-}" ] || { echo "agent-epic: LINEAR_API_KEY is required" >&2; exit 2; }
