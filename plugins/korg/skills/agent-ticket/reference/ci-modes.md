@@ -24,11 +24,12 @@ branch checkout. On a loop round the prompt names the round number; the workflow
 enforces the cap and escalates. A respond round never writes Linear.
 
 **Read the WHOLE PR**: the diff, every inline review comment, the `pr-review` bot's review, the
-`**Implementation notes**` comment, and CI status. A human comment scopes the round when it says
-something specific; otherwise (and always on loop rounds) address every actionable review comment:
-an explicit "change X to Y", "this is wrong" or "missing Y", or a `pr-review` `[blocker]`/`[fix
-here]`. Skip `[nit]`, `consider`/`might want to` prose, and any finding tagged
-`[not blocking]`: none of them gates the check.
+`**Implementation notes**` comment, and CI status. Do what a human comment asks, and fix **every
+open review finding**, including `[nit]`, `[not blocking]` and `consider`/`might want to` ones: a
+round's cost is its startup and tests, not one more fix. Only a human comment that limits the
+round ("only fix X") narrows this. Leave a finding unfixed only when it is wrong, its fix would
+break something, or a rule below exempts it (a filed `[follow-up]`, a workflow-file edit). For the
+first two, reply on its thread with the reason.
 A merge conflict or a red check is a normal fix (merge the default branch and resolve; or `gh run
 view <run-id> --log-failed` and fix), **except** the `agent-review` check and the
 `review / claude-review` job. `agent-review` is red by design when the verdict has findings, and
@@ -52,8 +53,9 @@ Push nothing, post a PR comment that names the contradiction (both sides, quoted
 comes from), and stop. The job sees the head unchanged and leaves the `pushless-round:<sha>`
 marker that ends the loop on this head.
 
-Do the same when a finding needs an edit under `.github/workflows/`, naming the finding: the app
-token cannot push workflow files.
+Do the same when a gating finding needs an edit under `.github/workflows/`, naming the finding:
+the app token cannot push workflow files. When it does not gate, reply on its thread that the
+owner must make the edit, and fix the rest.
 
 When the round ends without a push, its PR comment leads with the outcome and what the owner does
 next (drop the number on a human-triggered round):
