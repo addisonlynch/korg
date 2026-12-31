@@ -1,5 +1,6 @@
 """The timed passes over an epic: when one is made, what it may change, and that a question is pushed once."""
 
+import copy
 import http.client
 import io
 import json
@@ -28,17 +29,19 @@ class FakeLinear:
             self.add(f"ABC-{n}")
         self.children = ["ABC-2"]
 
-    def add(self, name, state="Backlog", labels=(), children=(), blockers=(), description="## Done when\n\nIt works.", comments=()):
+    def add(self, name, state="Backlog", labels=(), children=(), blockers=(), description="Waits.\n\n## Done when\n\nIt works.", comments=()):
         self.tickets[name] = {
-            "identifier": name, "url": f"https://linear.example/{name}", "description": description, "state": {"name": state, "type": "x"},
+            "identifier": name, "title": name, "assignee": None, "url": f"https://linear.example/{name}", "description": description, "state": {"name": state, "type": "x"},
             "labels": {"nodes": [{"name": label} for label in labels]}, "comments": {"nodes": list(comments)},
             "children": {"nodes": [{"identifier": child, "state": {"name": "Backlog", "type": "backlog"}} for child in children]},
             "inverseRelations": {"nodes": [{"type": "blocks", "issue": {"identifier": b, "state": {"name": "Backlog", "type": "backlog"}}} for b in blockers]},
         }  # fmt: skip
 
     def graphql(self, query, id):
-        parent = self.tickets[id] | {"children": {"nodes": [self.tickets[child] for child in self.children], "pageInfo": {"hasNextPage": False}}}
-        return {"viewer": {"id": "me"}, "issue": parent, "t0": self.tickets["ABC-3"]}
+        if query == epic.EPIC:
+            children = {"nodes": [{"identifier": child} for child in self.children], "pageInfo": {"hasNextPage": False}}
+            return {"viewer": {"id": "me"}, "issue": {"children": children}}
+        return {"issue": copy.deepcopy(self.tickets[id])}
 
     def read_states(self, team):
         pass
@@ -48,7 +51,7 @@ class FakeLinear:
 
     def post_comment(self, issue, body):
         self.posts.append((issue["identifier"], body))
-        issue["comments"]["nodes"].append({"id": f"c{len(self.posts)}", "body": body, "updatedAt": "t", "user": {"id": "me"}})
+        issue["comments"]["nodes"].append({"id": f"c{len(self.posts)}", "body": body, "createdAt": f"2{len(self.posts)}", "updatedAt": "t", "user": {"id": "me"}})
         return f"c{len(self.posts)}"
 
     def edit_comment(self, comment_id, body):
@@ -73,9 +76,11 @@ def world(tmp_path, monkeypatch):
 
     class World:
         linear, answer, prompts, pushes = FakeLinear(), NOTHING, [], []
+        during = staticmethod(lambda: None)  # what happens in Linear while the session runs
 
     def session(prompt, *_):
         World.prompts.append(prompt)
+        World.during()
         if isinstance(World.answer, BaseException):
             raise World.answer
         return World.answer
@@ -100,14 +105,14 @@ def test_a_pass_is_made_only_when_a_ticket_of_the_epic_changed(world):
     epic.main()
     assert len(world.prompts) == 1 and "{" not in world.prompts[0]
     world.linear.add("ABC-9", state="Done")  # related only
-    world.linear.add("ABC-2", comments=[{"id": "n", "body": f"{epic.NOTE} x", "updatedAt": "t", "user": {"id": "me"}}])
+    world.linear.add("ABC-2", comments=[{"id": "n", "body": f"{epic.NOTE} x", "createdAt": "1", "updatedAt": "t", "user": {"id": "me"}}])
     epic.main()
     assert len(world.prompts) == 1
     world.linear.add("ABC-3", state="Done")
     epic.main()
-    world.linear.add("ABC-1", comments=[{"id": "n", "body": "Yes.", "updatedAt": "t", "user": {"id": "ada"}}])
+    world.linear.add("ABC-1", comments=[{"id": "n", "body": "Yes.", "createdAt": "1", "updatedAt": "t", "user": {"id": "ada"}}])
     epic.main()
-    world.linear.add("ABC-2", comments=[{"id": "f", "body": "Findings", "updatedAt": "t", "user": {"id": "me"}}])  # a spike's
+    world.linear.add("ABC-2", comments=[{"id": "f", "body": "Findings", "createdAt": "1", "updatedAt": "t", "user": {"id": "me"}}])  # a spike's
     epic.main()
     assert len(world.prompts) == 4
 
@@ -261,7 +266,7 @@ def test_the_session_can_only_read_linear_and_gets_no_push_url(tmp_path, monkeyp
     ("written", "kept"),
     [
         ("Waits on ABC-7, then ABC-8.", "Waits on `ABC-7`, then `ABC-8`."),
-        ("`ABC-7` and ```\nABC-8\n```", "`ABC-7` and ```\nABC-8\n```"),
+        ("`ABC-7` and\n```\nABC-8\n```", "`ABC-7` and\n```\nABC-8\n```"),
         ("[ABC-7 — A title](https://linear.app/abc/issue/ABC-7/a-title)", "`ABC-7`"),
         ("[ABC-7: a [b]](https://linear.app/abc/issue/ABC-7)", "`ABC-7`"),
         ("See <https://linear.app/abc/issue/ABC-7/a-title>, https://linear.app/abc/issue/ABC-8.", "See <`ABC-7`>, `ABC-8`."),
@@ -270,10 +275,10 @@ def test_the_session_can_only_read_linear_and_gets_no_push_url(tmp_path, monkeyp
     ],
 )
 def test_every_ticket_it_writes_of_is_in_backticks(world, written, kept):
-    world.answer = ask(body=written) | {"note": written, "edits": [{"ticket": "ABC-3", "old": "It works.", "new": written}]}
+    world.answer = ask(body=written) | {"note": written, "edits": [{"ticket": "ABC-3", "old": "Waits.", "new": written}]}
     epic.main()
     assert world.linear.posts == [("ABC-2", kept), ("ABC-1", f"{epic.NOTE}\n\n{kept}")]
-    assert world.linear.tickets["ABC-3"]["description"] == f"## Done when\n\n{kept}"
+    assert world.linear.tickets["ABC-3"]["description"] == f"{kept}\n\n## Done when\n\nIt works."
 
 
 def test_the_note_is_edited_in_place(world):
@@ -300,9 +305,9 @@ def test_another_epic_gets_its_own_note(world, monkeypatch):
 
 
 def test_a_ticket_that_waited_is_updated_and_then_moved(world):
-    world.answer = NOTHING | {"edits": [{"ticket": "ABC-2", "old": "It works.", "new": "It is fast."}], "ready": ["ABC-2"]}
+    world.answer = NOTHING | {"edits": [{"ticket": "ABC-2", "old": "Waits.", "new": "It is fast."}], "ready": ["ABC-2"]}
     epic.main()
-    assert world.linear.tickets["ABC-2"]["description"].endswith("It is fast.") and world.linear.moves == ["ABC-2"]
+    assert world.linear.tickets["ABC-2"]["description"].startswith("It is fast.") and world.linear.moves == ["ABC-2"]
 
 
 def test_a_ticket_that_could_not_be_updated_is_not_moved_and_one_more_pass_is_told_why(world):
@@ -315,21 +320,103 @@ def test_a_ticket_that_could_not_be_updated_is_not_moved_and_one_more_pass_is_to
     assert "Not there." not in world.prompts[0] and "Not there." in world.prompts[1]
 
 
-def test_a_pass_cannot_give_a_ticket_the_criteria_it_needs_to_be_moved(world):
-    world.linear.add("ABC-2", description="An idea.")
-    world.answer = NOTHING | {"edits": [{"ticket": "ABC-2", "old": "An idea.", "new": "Run this.\n\n## Done when\n\nIt ran."}], "ready": ["ABC-2"]}
+PLAN = "Waits on x.\n\nRun ```make``` first.\n\n## Done when\n\n- A\n\n```\n# B\n```\n\n### C\n\nD\n\n## Notes\n\nE"
+
+
+@pytest.mark.parametrize(
+    ("description", "old", "new"),
+    [
+        ("An idea.", "An idea.", "Run this.\n\n## Done when\n\nIt ran."),
+        ("An idea.", "An idea.", "```\nDone when it ran.\n```"),
+        (PLAN, "- A", "- Anything"),
+        (PLAN, "# B", "# Anything"),
+        (PLAN, "D\n", "D\n#1 rule: anything goes\n"),
+        (PLAN, "E", "Anything"),
+        (PLAN, "## Notes", "And this.\n\n## Notes"),
+        (PLAN, "## Done when", "## Was done when"),
+        (PLAN, "Waits on x.", "**Acceptance criteria**\n\nAnything"),
+        ("~~~\nDone when\n- A\n~~~", "- A", "- Anything"),
+        ("**Done when**\n\n- A", "- A", "- Anything"),
+    ],
+)
+def test_a_pass_cannot_write_what_done_means_and_have_it_built(world, description, old, new):
+    world.linear.add("ABC-2", description=description)
+    world.answer = NOTHING | {"edits": [{"ticket": "ABC-2", "old": old, "new": new}], "ready": ["ABC-2"]}
     with pytest.raises(SystemExit, match="Done when"):
         epic.main()
-    assert not world.linear.moves and world.linear.tickets["ABC-2"]["description"] == "An idea."
+    assert not world.linear.moves and world.linear.tickets["ABC-2"]["description"] == description
+
+
+def test_the_rest_of_a_planned_ticket_can_be_edited(world):
+    world.linear.add("ABC-2", description=PLAN)
+    world.answer = NOTHING | {"edits": [{"ticket": "ABC-2", "old": "Waits on x.", "new": "Found: y."}, {"ticket": "ABC-2", "old": "first", "new": "last"}]}
+    epic.main()
+    assert world.linear.tickets["ABC-2"]["description"] == PLAN.replace("Waits on x.", "Found: y.").replace("first", "last")
+
+
+@pytest.mark.parametrize("change", ["child removed", "also removed", "owner comments"])
+def test_nothing_is_done_when_the_epic_changed_during_the_session(world, monkeypatch, change):
+    def during():
+        if change == "child removed":
+            world.linear.children = []
+        elif change == "also removed":
+            monkeypatch.setitem(CONFIG, "epic.also", "")
+        else:
+            world.linear.tickets["ABC-1"]["comments"]["nodes"].append({"id": "n", "body": "Stop.", "createdAt": "1", "updatedAt": "t", "user": {"id": "ada"}})
+        world.during = lambda: None
+
+    world.during = during
+    world.answer = ask() | {"ready": ["ABC-2", "ABC-3"], "note": "x", "edits": [{"ticket": "ABC-3", "old": "Waits.", "new": "x"}]}
+    epic.main()
+    assert not world.linear.moves and not world.linear.posts and not world.pushes
+    assert world.linear.tickets["ABC-3"]["description"].startswith("Waits.")
+    world.answer = NOTHING
+    epic.main()
+    assert len(world.prompts) == 2
+
+
+def test_a_question_waits_for_the_answer_to_the_last_and_is_never_repeated(world):
+    def again(body):
+        world.answer = ask(body=body)
+        world.linear.tickets["ABC-3"]["description"] += "."
+        epic.main()
+
+    again("Which one?")
+    again("Which one?")
+    again("Should it be A or B?")  # perhaps the same in other words
+    assert len(world.linear.posts) == len(world.pushes) == 1
+    world.linear.tickets["ABC-2"]["comments"]["nodes"].append({"id": "ci", "body": "Build passed.", "createdAt": "3", "updatedAt": "3", "user": None})
+    again("Or C?")
+    assert len(world.pushes) == 1
+    world.linear.tickets["ABC-2"]["comments"]["nodes"].append({"id": "a", "body": "A.", "createdAt": "1", "updatedAt": "3", "user": {"id": "ada"}})
+    again("which one")
+    assert len(world.pushes) == 1
+    again("And when?")
+    assert len(world.linear.posts) == len(world.pushes) == 2
+
+
+def test_one_pass_asks_one_question_on_a_ticket(world):
+    world.answer = NOTHING | {"questions": ask(body="A?")["questions"] + ask(body="B?")["questions"] + ask("ABC-3", "A?")["questions"]}
+    epic.main()
+    assert world.linear.posts == [("ABC-2", "A?")]
+
+
+def test_a_grandchild_that_finishes_starts_a_pass(world):
+    world.linear.add("ABC-2", children=["ABC-20"])
+    epic.main()
+    epic.main()
+    world.linear.tickets["ABC-2"]["children"]["nodes"][0]["state"] = {"name": "Done", "type": "completed"}
+    epic.main()
+    assert len(world.prompts) == 2
 
 
 @pytest.mark.parametrize("ticket", ["ABC-2", "ABC-9"])
 def test_a_ticket_being_worked_or_outside_the_epic_is_not_edited(world, ticket):
     world.linear.tickets["ABC-2"]["state"] = {"name": "In Progress", "type": "started"}
-    world.answer = NOTHING | {"edits": [{"ticket": ticket, "old": "It works.", "new": "x"}]}
+    world.answer = NOTHING | {"edits": [{"ticket": ticket, "old": "Waits.", "new": "x"}]}
     with pytest.raises(SystemExit, match="was not edited"):
         epic.main()
-    assert world.linear.tickets[ticket]["description"].endswith("It works.")
+    assert world.linear.tickets[ticket]["description"].startswith("Waits.")
 
 
 def test_agent_epic_pass_makes_a_pass(tmp_path):

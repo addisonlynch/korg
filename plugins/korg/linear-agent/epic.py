@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 
 from receiver import Linear
-from runner import ROOT, blockers, config, open_children, open_tab, planned, read_secrets, under_way
+from runner import CRITERIA, ROOT, blockers, config, open_children, open_tab, planned, read_secrets, under_way
 
 log = logging.getLogger("epic")
 
@@ -45,9 +45,12 @@ ANSWER = {
     "required": ["edits", "ready", "note", "questions"],
 }
 ID = "[A-Z][A-Z0-9]*-[0-9]+"
-TICKET = """fragment T on Issue { identifier url description state { name } labels(first: 20) { nodes { name } }
-  inverseRelations(first: 20) { nodes { type issue { identifier state { name } } } }
-  comments(first: 25, orderBy: updatedAt) { nodes { id body updatedAt user { id } } } }"""
+EPIC = """query($id: String!) { viewer { id } issue(id: $id) {
+  children(first: 50) { nodes { identifier } pageInfo { hasNextPage } } } }"""
+TICKET = """query($id: String!) { issue(id: $id) { identifier url title description state { name } assignee { id }
+  labels(first: 20) { nodes { name } } children(first: 50) { nodes { identifier state { name } } }
+  inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } }
+  comments(first: 25, orderBy: updatedAt) { nodes { id body createdAt updatedAt user { id } } } } }"""
 
 
 def unlinked(text, watched):
@@ -69,14 +72,20 @@ def unlinked(text, watched):
     return re.sub(mention, code, text, flags=re.S)
 
 
-def read_watched(linear, parent, also):
+def read_watched(linear, parent):
     """The agent's user id, and the watched tickets by id. Related tickets are left out: a mention in any note relates one."""
-    extra = " ".join(f't{n}: issue(id: "{ticket}") {{ ...T }}' for n, ticket in enumerate(also))
-    data = linear.graphql(f"{TICKET} query($id: String!) {{ viewer {{ id }} issue(id: $id) {{ ...T children(first: 50) {{ nodes {{ ...T }} pageInfo {{ hasNextPage }} }} }} {extra} }}", id=parent)  # fmt: skip
-    if data["issue"]["children"]["pageInfo"]["hasNextPage"]:
+    also = [word for word in re.split(r"[\s\[\]',\"]+", config("epic.also")) if word not in ("", "-")]
+    if wrong := [word for word in also if not re.fullmatch(ID, word)]:
+        raise SystemExit(f"epic.also has what is no ticket id: {', '.join(wrong)}")
+    epic = linear.graphql(EPIC, id=parent)
+    children = epic["issue"]["children"]
+    if children["pageInfo"]["hasNextPage"]:
         raise SystemExit(f"{parent} has more than 50 children")
-    found = [data["issue"], *data["issue"]["children"]["nodes"], *(data[f"t{n}"] for n in range(len(also)))]
-    return data["viewer"]["id"], {ticket["identifier"]: ticket for ticket in found}
+    # A query each: Linear refuses a query that could return this much for every ticket.
+    found = [linear.graphql(TICKET, id=ticket)["issue"] for ticket in (parent, *(c["identifier"] for c in children["nodes"]), *also)]
+    if found[0]["identifier"] != parent:
+        raise SystemExit(f"{parent} is now {found[0]['identifier']}: change epic.parent")
+    return epic["viewer"]["id"], {ticket["identifier"]: ticket for ticket in found}
 
 
 def is_note(comment, me):
@@ -89,8 +98,11 @@ def fingerprint(me, watched, asked):
     seen = {
         name: [
             t["state"]["name"],
+            t["title"],
             t["description"],
+            t["assignee"],
             sorted(label["name"] for label in t["labels"]["nodes"]),
+            sorted([c["identifier"], c["state"]["name"]] for c in t["children"]["nodes"]),
             sorted([r["type"], r["issue"]["identifier"], r["issue"]["state"]["name"]] for r in t["inverseRelations"]["nodes"]),
             sorted([c["id"], c["updatedAt"]] for c in t["comments"]["nodes"] if c["id"] not in asked and not is_note(c, me)),
         ]
@@ -101,8 +113,9 @@ def fingerprint(me, watched, asked):
 
 def load(path):
     state = json.loads(path.read_text()) if path.exists() else {"seen": None, "pushed": []}
-    # pending: questions on their tickets and not pushed yet. refused: what the last pass returned that was not done.
-    state = {"pending": [], "refused": [], "retried": None, "notes": {}} | state
+    # asked: the words of each question. pending: those on their tickets and not pushed yet. refused: what the last pass
+    # returned that was not done.
+    state = {"asked": [], "pending": [], "refused": [], "retried": None, "notes": {}} | state
     today = datetime.datetime.now(datetime.UTC).date().isoformat()
     if state.get("day") != today:
         state |= {"day": today, "runs": 0, "cap_pushed": False}
@@ -130,6 +143,10 @@ def push(url, title, message, click):
     return True
 
 
+def asked_ids(state):
+    return [*state["pushed"], *(question["id"] for question in state["pending"])]
+
+
 def push_pending(url, path, state):
     for question in list(state["pending"]):
         if push(url, f"{question['ticket']} needs you", question["ask"], question["url"]):
@@ -138,18 +155,44 @@ def push_pending(url, path, state):
             save(path, state)
 
 
-def ask(questions, linear, watched, path, state):
-    """Returns why each question that was not asked was not."""
-    refused = []
+def words(text):
+    return re.findall(r"\w+", text.lower())
+
+
+def unanswered(comments, asked, me):
+    """Whether the last question on a ticket still waits. An integration's comment has no user and is no answer."""
+    past = [c["createdAt"] for c in comments if c["id"] in asked]
+    replies = [c["updatedAt"] for c in comments if c["user"] and c["user"]["id"] != me]
+    return bool(past) and max(past) > max(replies, default="")
+
+
+def ask(questions, linear, me, watched, path, state):
+    """Returns why each question on a ticket outside the epic was not asked. Repeated ones are only logged: an answer starts
+    another pass. The session may not know its own question in other words, so a ticket has one open at a time."""
+    refused, asked, posted_on = [], asked_ids(state), set()
+    old = [words(c["body"]) for ticket in watched.values() for c in ticket["comments"]["nodes"] if c["id"] in asked]
     for question in questions:
-        ticket = question["ticket"]
+        ticket, body = question["ticket"], unlinked(question["body"], watched)
         if ticket not in watched:
             refused.append(f"the question on {ticket} was not asked: it is not one of the epic's tickets")
-            continue
-        posted = linear.post_comment(linear.issue(ticket), unlinked(question["body"], watched))
-        state["pending"].append({"id": posted, "ticket": ticket, "ask": question["ask"], "url": watched[ticket]["url"]})
-        save(path, state)
+        elif words(body) in old + state["asked"]:
+            log.warning("not asked on %s, since it was asked before: %s", ticket, question["ask"])
+        elif ticket in posted_on or unanswered(watched[ticket]["comments"]["nodes"], asked, me):
+            log.warning("not asked on %s, since another question there has no answer yet: %s", ticket, question["ask"])
+        else:
+            posted = linear.post_comment(linear.issue(ticket), body)
+            posted_on.add(ticket)
+            state["asked"].append(words(body))
+            state["pending"].append({"id": posted, "ticket": ticket, "ask": question["ask"], "url": watched[ticket]["url"]})
+            save(path, state)
     return refused
+
+
+def criteria(text):
+    """From the first "Done when" or acceptance criteria to the end. Where the section ends is not worth guessing: what
+    follows it is mostly scope, which is no more a pass's to change."""
+    found = CRITERIA.search(text)
+    return found and text[found.start():].lstrip()
 
 
 def edited(issue, changes, watched):
@@ -161,9 +204,9 @@ def edited(issue, changes, watched):
         if not change["old"] or text.count(change["old"]) != 1:
             raise ValueError(f"its description does not have this exactly once: {change['old']!r}")
         text = text.replace(change["old"], unlinked(change["new"], watched))
-    # Or the session could get any ticket past why_not.
-    if planned(issue | {"description": text}) and not planned(issue):
-        raise ValueError('only the owner or the planner gives a ticket its "Done when"')
+    # Or the session could decide what done means and have it built.
+    if criteria(text) != criteria(issue["description"] or ""):
+        raise ValueError('only the owner or the planner writes its "Done when" and what is below it')
     return text
 
 
@@ -268,11 +311,11 @@ def session(prompt, token, name, hidden):
     return answer["structured_output"]
 
 
-def make_pass(linear, names, also, url, path, state):
+def make_pass(linear, names, url, path, state):
     parent, team, agent, owner = names
     # Read before the session, so that what changes during it starts the next pass.
-    me, watched = read_watched(linear, parent, also)
-    asked = [*state["pushed"], *(question["id"] for question in state["pending"])]
+    me, watched = read_watched(linear, parent)
+    asked = asked_ids(state)
     seen = fingerprint(me, watched, asked)
     if seen == state["seen"]:
         return log.info("nothing changed")
@@ -295,10 +338,14 @@ def make_pass(linear, names, also, url, path, state):
     for name, ticket in watched.items():
         prompt += f"\n<description ticket={name}>\n{ticket['description'] or ''}\n</description>\n"
     answer = session(prompt, linear.token, f"{parent} epic", ("LINEAR_AGENT_SECRETS", config("epic.push_url_env")))
+    # What it decided was for the epic as it was: a ticket can have been taken out of it, or its owner can have said no.
+    _, watched = read_watched(linear, parent)
+    if fingerprint(me, watched, asked) != seen:
+        return log.warning("the epic changed during the pass, so nothing was done; the next pass starts again")
     linear.read_states(team)
     unedited = edit(answer["edits"], linear, watched)
     # Before the note: it lists them as asked, and the next pass believes it.
-    unasked = ask(answer["questions"], linear, watched, path, state)
+    unasked = ask(answer["questions"], linear, me, watched, path, state)
     # Not before its description has what it waited for.
     make_ready([ticket for ticket in answer["ready"] if ticket not in unedited], linear, parent, watched)
     keep_note(answer["note"], linear, me, parent, watched, state)
@@ -317,9 +364,6 @@ def main():
     names = {key: config(key) for key in ("epic.parent", "linear.team", "linear.agent", "linear.owner")}
     if missing := [key for key, value in names.items() if not value]:
         raise SystemExit(f"{ROOT / '.korg.yml'} has no {', '.join(missing)}")
-    also = [word for word in re.split(r"[\s\[\]',\"]+", config("epic.also")) if word not in ("", "-")]
-    if wrong := [word for word in also if not re.fullmatch(ID, word)]:
-        raise SystemExit(f"epic.also has what is no ticket id: {', '.join(wrong)}")
     push_env = config("epic.push_url_env")
     url = os.environ.get(push_env, "") if push_env else ""
     if push_env and not url:
@@ -330,7 +374,7 @@ def main():
     path = Path(os.environ["STATE_DIRECTORY"]) / "state.json"
     state = load(path)
     try:
-        make_pass(linear, names.values(), also, url, path, state)
+        make_pass(linear, names.values(), url, path, state)
     finally:  # a question is pushed even when the rest of its pass fails
         push_pending(url, path, state)
     if state["pending"]:

@@ -20,11 +20,12 @@ passes. Leave it empty when nothing in it would change.
 
 ## What you may do
 
-- **When a blocker clears** (it is Done, or its findings are posted), update the tickets that waited on it in `edits`, in the
-  same pass that returns any of them in `ready`: take it out of what they wait on, and add the finding they need, in a line
-  or two with its ticket's id. Read a spike's findings in its comments. Change only those lines of a description: `old` is
-  text that it has exactly once, copied from the end of this prompt, and `new` replaces it. Never add a
-  "Done when". Never change a goal, a decision, a scope or a "Done when". When the findings make one of those wrong, ask {owner}.
+- **When a blocker clears** (it is Done, or its findings are posted), update the tickets that waited on it in `edits`, in
+  the same pass that returns any of them in `ready`: take it out of what they wait on, and add the finding they need, in a
+  line or two with its ticket's id. Read a spike's findings in its comments. Change only those lines of a description:
+  `old` is text that it has exactly once, copied from the end of this prompt, and `new` replaces it. The program refuses a
+  change to a "Done when" or to anything below it, so add what is new above it. Never change a goal, a decision, a scope
+  or a "Done when". When the findings make one of those wrong, ask {owner}.
 - **Return a ticket in `ready`** when all of these hold. The program moves at most {cap} a pass from Backlog to `Ready`,
   in your order, after you end, and it is built within a minute. In your note, say you asked for the move, not that it
   is made.
@@ -44,9 +45,10 @@ Edit no ticket that is In Progress, In Review or Ready to Merge.
 Look first for the same question on the ticket, in your note and in {owner}'s answers. If it is there, answered or not, do
 not return it again. These comments are questions already asked of {owner}: {asked}.
 
-`questions` holds only new ones. `body` becomes a comment on the ticket it is about: one question, what you recommend,
-worded so that "yes" accepts it. `ask` is the same in one line of at most 120 characters. The program pushes it to
-{owner}'s phone, through a public service, so leave out names of people and customers.
+`questions` holds only new ones, and one for a ticket at a time: the next waits until {owner} has answered on the ticket.
+`body` becomes a comment on the ticket it is about: one question, what you recommend, worded so that "yes" accepts it.
+`ask` is the same in one line of at most 120 characters. The program pushes it to {owner}'s phone, through a public
+service, so leave out names of people and customers.
 
 When {owner} answers, act on the answer and write it into the ticket's description where it settles something open.
 

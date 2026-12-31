@@ -93,16 +93,19 @@ whose tab fails to open goes on, and the journal says why.
 `agent-epic` works an epic in one of two ways. Up to four children that belong in one PR are built together, by a run on the
 parent (`order` and `check`). Anything else, spikes included, goes ticket by ticket, and `agent-epic pass` moves it along.
 
-A pass looks after the epic in `.korg.yml` (`epic`, in the [README](../README.md#configure)): the parent, its children and the
-tickets `epic.also` names. It builds nothing. A Claude session on Sonnet, which can only read tickets, returns what `epic.md`
-asks of it, and the program makes the changes:
+A pass looks after the epic in `.korg.yml` (`epic`, in the [README](../README.md#configure)): the parent, its children and
+the tickets `epic.also` names. It builds nothing. A Claude session on Sonnet, which can only read tickets, returns what
+`epic.md` asks of it, and the program makes the changes:
 
 - When a ticket is done or a spike's findings are posted, the descriptions of the tickets that waited on it are updated.
-- Of the tickets that the session says nothing holds back, the program checks each one and moves at most three a pass
-  from `Backlog` to `Ready`, where the service builds them. A ticket whose description could not be updated is not
-  moved, and no pass can give a ticket the "Done when" it needs to be moved.
-- A question for the owner becomes a comment on the ticket it is about, and is then pushed once.
+- Of the tickets that the session says nothing holds back, the program checks each one and moves at most three a pass from
+  `Backlog` to `Ready`, where the service builds them. A ticket whose description could not be updated is not moved, and
+  no pass can change the "Done when" or anything below it.
+- A question for the owner becomes a comment on the ticket it is about, and is then pushed once. A ticket has one open
+  question at a time: the next waits until someone comments on the ticket.
 - One note on the parent is edited in place.
+
+When the epic changes while the session runs, nothing it returned is done, and the next pass starts again.
 
 A pass is made only when a ticket of the epic changed since the last pass that succeeded, and at most 50 times a UTC day; the
 owner gets one push when that limit is reached. The set grows only when someone adds a child or edits `epic.also`: Linear
