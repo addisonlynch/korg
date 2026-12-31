@@ -202,6 +202,16 @@ end
 """
 
 
+def open_tab(label, name, claude_id, pid, start, cwd):
+    """The run never depends on its tab: a failure is only logged."""
+    command = [sys.executable, str(Path(__file__).with_name("watch.py")), name, claude_id, str(pid), str(start)]
+    args = {"label": label, "name": name, "command": command, "cwd": str(cwd)}
+    try:
+        output(["rex", "--autostart=false", "do", "-e", TAB, "--args", json.dumps(args)], timeout=20)
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("%s: no Rex tab: %s", name, getattr(e, "stderr", None) or e)
+
+
 def own_unit():
     return Path("/proc/self/cgroup").read_text().strip().rsplit("/", 1)[1]
 
@@ -895,15 +905,9 @@ class Runner:
             "-p", f"BindsTo={self.unit}", "-p", f"After={self.unit}", "-p", "TimeoutStopSec=10", "--",
         ]  # fmt: skip
 
-    def show(self, label, name, claude_id, pid, start, worktree):
-        """The run never depends on its tab: a failure is only logged."""
-        command = [sys.executable, str(Path(__file__).with_name("watch.py")), name, claude_id, str(pid), str(start)]
-        args = {"label": label, "name": name, "command": command, "cwd": str(worktree)}
-        try:
-            with self.tabs:  # two runs starting together would each make the session
-                output(["rex", "--autostart=false", "do", "-e", TAB, "--args", json.dumps(args)], timeout=20)
-        except (OSError, subprocess.SubprocessError) as e:
-            log.warning("%s: no Rex tab: %s", name, getattr(e, "stderr", None) or e)
+    def show(self, *run):
+        with self.tabs:  # two runs starting together would each make the session
+            open_tab(*run)
 
     def run(self, session, job, message, claude_id, model, follow):
         """One turn of a Claude session: its structured output, or None when the owner stopped it."""

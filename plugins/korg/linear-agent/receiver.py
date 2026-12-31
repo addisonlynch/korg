@@ -233,7 +233,7 @@ class Linear:
         return opened["agentSessionCreateOnIssue"]["agentSession"]["id"]
 
     def comment(self, comment_id):
-        return self.graphql("query($id: String!) { comment(id: $id) { body user { id } } }", id=comment_id)["comment"]
+        return self.graphql("query($id: String!) { comment(id: $id) { body user { id } issue { identifier } } }", id=comment_id)["comment"]
 
     def move(self, issue, state, assignee=None):
         fields = {"stateId": self.states[state]}

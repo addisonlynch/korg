@@ -27,6 +27,13 @@ def test_shows_messages_commands_and_the_start_of_results():
     assert "\n5\n… 44 more lines" in lines[0]
 
 
+def test_shows_what_a_linear_tool_was_given_and_a_pass_s_result():
+    update = {"type": "tool_use", "name": "mcp__linear__UpdateIssue", "input": {"id": "ABC-1"}}
+    assert "ABC-1" in watch.render(said("assistant", update))[0][0]
+    result = {"type": "tool_use", "name": "StructuredOutput", "input": {"asks": [], "ready": ["ABC-2"]}}
+    assert "ABC-2" in watch.render(said("assistant", result))[0][0]
+
+
 def test_a_tool_s_output_cannot_drive_the_terminal():
     evil = "a\x1b]52;c;aGk=\x07b\x1b[2Jc\x9b31md"
     lines, _ = watch.render(said("user", {"type": "tool_result", "content": evil}))

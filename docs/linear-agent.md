@@ -10,7 +10,7 @@ A ticket has two kinds of session, each resumed for every later turn:
 - The **builder** writes the code, one session per ticket. Its model is the ticket's `model:` label, or Opus. A label for
   another model starts a new session; removing the label does not. It never builds a `model:fable` ticket.
 
-The service is three files:
+The service is three files, and `epic.py` beside them is [run by a timer](#look-after-an-epic):
 
 - `plugins/korg/linear-agent/receiver.py` checks each webhook's signature and sender, and queues it in SQLite. Only the account
   in `LINEAR_AGENT_OWNER_ID` can message or stop a session.
@@ -87,6 +87,58 @@ in that session, which is made when missing: the run's messages, commands and th
 tab is read-only; to talk to a running build, reply in the ticket's thread. It closes an hour after the run. Its
 last line is the command that goes on in the run's conversation by hand: use it only while the ticket has no run. A run
 whose tab fails to open goes on, and the journal says why.
+
+## Look after an epic
+
+`plugins/korg/linear-agent/epic.py` makes one pass over the epic in `.korg.yml` (`epic`, in the [README](../README.md#configure)):
+the parent, its children and the tickets `epic.also` names. It builds nothing. A Claude session on Sonnet, with tools only to
+read, change and comment on tickets, does what `epic.md` tells it:
+
+- When a ticket is done or its findings are posted, it updates the tickets that waited on it.
+- It names the tickets that nothing holds back. After the session, the program checks each one and moves at most three a pass
+  from `Backlog` to `Ready`, where the service builds them. The session could set a state itself, and only `epic.md` tells it
+  not to.
+- It writes a question for the owner on the ticket it is about. The program pushes each question once.
+- It keeps one note on the parent, edited in place.
+
+A pass is made only when a ticket of the epic changed since the last pass that succeeded, and at most 50 times a UTC day; the
+owner gets one push when that limit is reached. The set grows only when someone adds a child or edits `epic.also`: Linear
+relates every ticket that a note mentions, so related tickets are not in it.
+
+`epic.push_url_env` names an environment variable that holds an ntfy topic's URL. Anyone who knows the topic can read it, so
+keep the URL in a file on the machine with mode 600. Without the key, questions are only on the tickets.
+
+Add two user units beside the service, then `systemctl --user enable --now <name>.timer`:
+
+```ini
+# <name>.service
+[Service]
+# systemd starts no pass while the last one is still running.
+Type=oneshot
+TimeoutStartSec=35min
+WorkingDirectory=%h/code/<project>
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=LINEAR_AGENT_SECRETS=%h/.config/linear-agent/secrets
+Environment=LINEAR_AGENT_REX_SESSION=<a session's name>
+EnvironmentFile=%h/.config/<project>/epic.env
+StateDirectory=<name>
+ExecStart=/usr/bin/python3 %h/korg/plugins/korg/linear-agent/epic.py
+NoNewPrivileges=yes
+MemoryMax=2G
+```
+
+```ini
+# <name>.timer
+[Timer]
+OnCalendar=*:0/10
+
+[Install]
+WantedBy=timers.target
+```
+
+With `LINEAR_AGENT_REX_SESSION`, each pass opens a tab to watch, as a run does (above). `journalctl --user -u <name>` says why a
+pass was not made, what moved and what was refused. Deleting `state.json` in the state directory forces a pass, and pushes the
+open questions again.
 
 ## What it reads
 
