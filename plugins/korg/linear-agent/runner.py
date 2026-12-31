@@ -386,7 +386,7 @@ class Runner:
         for pr in prs:
             ticket = tickets.get(pr["headRefName"])
             kept = pr["isCrossRepository"] or any(label["name"] == "no-auto-review" for label in pr["labels"])
-            if ticket and not kept and not self.active(ticket):
+            if ticket and not kept and (base or pr["updatedAt"] < quiet) and not self.active(ticket):
                 try:
                     self.mend_pr(ticket, pr, pr["updatedAt"] < quiet, base)
                 except Exception:  # one PR must not hold up the rest
@@ -790,7 +790,7 @@ class Runner:
             )
             if open_children(issue):
                 message += ' That is "none" here, unless they ask for more: "build" and "Backlog" would move its children too.'
-            elif issue["state"]["name"] == "Needs Human":  # and must not stay there once it is answered
+            elif question["moved"] and issue["state"]["name"] == "Needs Human":  # and must not stay there once it is answered
                 message += ' "Backlog" when it is not to be built yet, and "Needs Human" while the question is still open.'
                 follow = [then for then in follow if then != "none"]
         # A message can change what a waiting turn on the PR should do, or call it off.

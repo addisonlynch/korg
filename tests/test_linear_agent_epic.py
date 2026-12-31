@@ -167,7 +167,7 @@ def test_a_question_opens_a_thread_hands_the_ticket_over_and_is_pushed_once(worl
     assert receiver.receive(world.db, reply, "ada") == ("reply", {"type": "thought", "body": "On it."})
 
 
-@pytest.mark.parametrize("fields", [{"children": ["ABC-2"]}, {"state": "In Review"}, {"state": "Ready"}, {"state": "Done"}])
+@pytest.mark.parametrize("fields", [{"children": ["ABC-2"]}, {"state": "In Review"}, {"state": "Ready"}, {"state": "Needs Human"}, {"state": "Done"}])
 def test_a_question_moves_no_parent_and_no_ticket_past_backlog(world, fields):
     world.linear.add("ABC-3", **fields)
     world.answer = ask("ABC-3")
@@ -176,6 +176,16 @@ def test_a_question_moves_no_parent_and_no_ticket_past_backlog(world, fields):
     world.linear.tickets["ABC-3"]["state"]["name"] = "To do"  # it still waits, wherever the ticket goes
     epic.main()
     assert "- ABC-3: Which?" in world.prompts[1]
+
+
+def test_a_comment_takes_no_ticket_back_that_a_question_did_not_move(world):
+    world.linear.add("ABC-3", state="Needs Human")  # its build ended there, perhaps
+    world.answer = ask("ABC-3")
+    epic.main()
+    world.linear.tickets["ABC-3"]["comments"]["nodes"].append({"id": "a", "body": "A.", "updatedAt": "2999", "user": {"id": "ada"}})
+    world.answer = NOTHING
+    epic.main()
+    assert world.linear.tickets["ABC-3"]["state"]["name"] == "Needs Human" and "- ABC-3: Which?" not in world.prompts[1]
 
 
 def test_a_question_that_could_not_be_posted_is_not_open(world, monkeypatch):

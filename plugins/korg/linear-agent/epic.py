@@ -201,8 +201,9 @@ def take_comments_as_answers(linear, watched, owner_id):
 
 
 def can_hand_over(issue):
-    """Whether a question may move it: not a ticket that the service has or may take, a finished one, or a parent."""
-    return issue["state"]["name"] in ("Backlog", "Needs Human") and not open_children(issue)
+    """Whether a question may move it: not a ticket that the service has or may take, one that waits for the owner for another
+    reason, a finished one, or a parent."""
+    return issue["state"]["name"] == "Backlog" and not open_children(issue)
 
 
 def post_question(ticket, body, moved, linear):
@@ -232,13 +233,14 @@ def ask(questions, linear, watched, path, state):
         elif ticket in waiting:
             log.warning("not asked on %s, since another question there has no answer yet: %s", ticket, question["ask"])
         else:
-            post_question(ticket, body, can_hand_over(linear.issue(ticket)), linear)
+            moved = can_hand_over(linear.issue(ticket))
+            post_question(ticket, body, moved, linear)
             waiting.add(ticket)
             state["asked"].append([ticket, words(body)])
             state["pending"].append({"ticket": ticket, "ask": question["ask"], "url": watched[ticket]["url"]})
             save(path, state)  # first, so that a failure to move the ticket does not have it asked again
-            issue = linear.issue(ticket)
-            linear.move(issue, "Needs Human" if can_hand_over(issue) else None, os.environ["LINEAR_AGENT_OWNER_ID"])
+            issue = linear.issue(ticket)  # again: it can have been moved since
+            linear.move(issue, "Needs Human" if moved and can_hand_over(issue) else None, os.environ["LINEAR_AGENT_OWNER_ID"])
     return refused
 
 
