@@ -6,6 +6,7 @@ import io
 import json
 import sys
 import urllib.error
+from contextlib import closing
 
 import pytest
 
@@ -13,6 +14,7 @@ from helpers import BIN, NO_CONFIG_STUB, run, stub_dir
 
 sys.path.insert(0, str(BIN.parent / "linear-agent"))
 import epic  # noqa: E402
+import receiver  # noqa: E402
 
 CONFIG = {"epic.parent": "ABC-1", "epic.also": "['ABC-3']", "epic.push_url_env": "PUSH", "linear.team": "ABC", "linear.agent": "Robin", "linear.owner": "Ada"}  # fmt: skip
 NOTHING = {"edits": [], "ready": [], "note": "", "questions": []}
@@ -24,7 +26,7 @@ class FakeLinear:
     token = "token"
 
     def __init__(self):
-        self.tickets, self.moves, self.posts = {}, [], []
+        self.tickets, self.moves, self.posts, self.asked, self.given = {}, [], [], [], []
         for n in (1, 2, 3, 9):
             self.add(f"ABC-{n}")
         self.children = ["ABC-2"]
@@ -51,7 +53,7 @@ class FakeLinear:
 
     def post_comment(self, issue, body):
         self.posts.append((issue["identifier"], body))
-        issue["comments"]["nodes"].append({"id": f"c{len(self.posts)}", "body": body, "createdAt": f"2{len(self.posts)}", "updatedAt": "t", "user": {"id": "me"}})
+        issue["comments"]["nodes"].append({"id": f"c{len(self.posts)}", "body": body, "updatedAt": "t", "user": {"id": "me"}})
         return f"c{len(self.posts)}"
 
     def edit_comment(self, comment_id, body):
@@ -65,9 +67,20 @@ class FakeLinear:
     def update(self, issue, description):
         issue["description"] = description
 
-    def move(self, issue, state):
-        issue["state"] = {"name": state, "type": "unstarted"}
-        self.moves.append(issue["identifier"])
+    def open_thread(self, ticket):
+        return f"thread-{ticket}"
+
+    def post_activity(self, thread, content):
+        assert content["type"] == "elicitation"
+        self.asked.append((thread.removeprefix("thread-"), content["body"]))
+
+    def move(self, issue, state, assignee=None):
+        if state:
+            issue["state"] = {"name": state, "type": "unstarted"}
+        if assignee:
+            self.given.append((issue["identifier"], state, assignee))
+        else:
+            self.moves.append(issue["identifier"])
 
 
 @pytest.fixture
@@ -93,7 +106,11 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("LINEAR_AGENT_SECRETS", "unused")
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
     monkeypatch.setenv("PUSH", "https://push.example/topic")
-    return World
+    monkeypatch.setenv("LINEAR_AGENT_OWNER_ID", "ada")
+    monkeypatch.setenv("LINEAR_AGENT_DB", str(tmp_path / "agent.db"))
+    with closing(receiver.connect(tmp_path / "agent.db")) as World.db:
+        World.db.executescript(receiver.SCHEMA)
+        yield World
 
 
 def ask(ticket="ABC-2", body="Which?"):
@@ -105,14 +122,14 @@ def test_a_pass_is_made_only_when_a_ticket_of_the_epic_changed(world):
     epic.main()
     assert len(world.prompts) == 1 and "{" not in world.prompts[0]
     world.linear.add("ABC-9", state="Done")  # related only
-    world.linear.add("ABC-2", comments=[{"id": "n", "body": f"{epic.NOTE} x", "createdAt": "1", "updatedAt": "t", "user": {"id": "me"}}])
+    world.linear.add("ABC-2", comments=[{"id": "n", "body": f"{epic.NOTE} x", "updatedAt": "t", "user": {"id": "me"}}])
     epic.main()
     assert len(world.prompts) == 1
     world.linear.add("ABC-3", state="Done")
     epic.main()
-    world.linear.add("ABC-1", comments=[{"id": "n", "body": "Yes.", "createdAt": "1", "updatedAt": "t", "user": {"id": "ada"}}])
+    world.linear.add("ABC-1", comments=[{"id": "n", "body": "Yes.", "updatedAt": "t", "user": {"id": "ada"}}])
     epic.main()
-    world.linear.add("ABC-2", comments=[{"id": "f", "body": "Findings", "createdAt": "1", "updatedAt": "t", "user": {"id": "me"}}])  # a spike's
+    world.linear.add("ABC-2", comments=[{"id": "f", "body": "Findings", "updatedAt": "t", "user": {"id": "me"}}])  # a spike's
     epic.main()
     assert len(world.prompts) == 4
 
@@ -128,7 +145,7 @@ def test_a_failed_pass_is_made_again(world):
 
 
 def test_the_day_s_limit_stops_passes_and_is_pushed_once(world, tmp_path):
-    state = {"seen": None, "pushed": [], "runs": epic.PASSES_A_DAY, "cap_pushed": False}
+    state = {"seen": None, "runs": epic.PASSES_A_DAY, "cap_pushed": False}
     epic.save(tmp_path / "epic.json", epic.load(tmp_path / "epic.json") | state)
     epic.main()
     epic.main()
@@ -138,27 +155,74 @@ def test_the_day_s_limit_stops_passes_and_is_pushed_once(world, tmp_path):
     assert len(world.prompts) == 1
 
 
-def test_a_question_goes_on_its_ticket_and_is_pushed_once(world, tmp_path):
+def test_a_question_opens_a_thread_hands_the_ticket_over_and_is_pushed_once(world):
     world.answer = ask()
     epic.main()
     epic.main()
-    assert world.linear.posts == [("ABC-2", "Which?")]
+    assert world.linear.asked == [("ABC-2", "Which?")] and not world.linear.posts
+    assert world.linear.given == [("ABC-2", "Needs Human", "ada")]
     assert [(p.data, p.headers["Click"]) for p in world.pushes] == [(b"Which?", "https://linear.example/ABC-2")]
-    assert json.loads((tmp_path / "epic.json").read_text())["pushed"] == ["c1"]
+    assert "- ABC-2: Which?" in world.prompts[1]
+    reply = {"action": "prompted", "agentSession": {"id": "thread-ABC-2", "issue": {"identifier": "ABC-2"}}, "agentActivity": {"id": "a", "userId": "ada"}}
+    assert receiver.receive(world.db, reply, "ada") == ("reply", {"type": "thought", "body": "On it."})
 
 
-def test_the_session_is_told_of_questions_that_an_earlier_state_file_holds(world, tmp_path):
-    (tmp_path / "epic.json").write_text(json.dumps({"seen": None, "pushed": ["old-question"]}))
+@pytest.mark.parametrize("fields", [{"children": ["ABC-2"]}, {"state": "In Review"}, {"state": "Ready"}, {"state": "Done"}])
+def test_a_question_moves_no_parent_and_no_ticket_past_backlog(world, fields):
+    world.linear.add("ABC-3", **fields)
+    world.answer = ask("ABC-3")
     epic.main()
-    assert "old-question" in world.prompts[0] and not world.pushes
-    assert json.loads((tmp_path / "epic.json").read_text())["pushed"] == ["old-question"]
+    assert world.linear.given == [("ABC-3", None, "ada")]
+    world.linear.tickets["ABC-3"]["state"]["name"] = "To do"  # it still waits, wherever the ticket goes
+    epic.main()
+    assert "- ABC-3: Which?" in world.prompts[1]
+
+
+def test_a_question_that_could_not_be_posted_is_not_open(world, monkeypatch):
+    def fail(*_):
+        raise OSError("Linear is down")
+
+    world.answer = ask()
+    with monkeypatch.context() as m:
+        m.setattr(world.linear, "post_activity", fail)
+        with pytest.raises(OSError):
+            epic.main()
+    assert not world.linear.given and not world.pushes
+    epic.main()
+    assert world.linear.asked == [("ABC-2", "Which?")]
+
+
+@pytest.mark.parametrize("user, heard, taken", [("ada", False, True), ("ada", True, False), ("bob", False, False)])
+def test_an_answer_in_a_comment_is_left_to_the_pass_unless_the_planner_has_it(world, user, heard, taken):
+    world.answer = ask()
+    epic.main()
+    world.linear.tickets["ABC-2"]["comments"]["nodes"].append({"id": "a", "body": "A.", "updatedAt": "2999", "user": {"id": user}})
+    if heard:
+        world.db.execute("insert into jobs (session_id, kind, payload, created_at) values ('thread-ABC-2', 'start', '{}', 0)")
+    world.answer = NOTHING
+    epic.main()
+    assert world.linear.tickets["ABC-2"]["state"]["name"] == ("Backlog" if taken else "Needs Human")
+    assert ("- ABC-2: Which?" in world.prompts[1]) != taken
+
+
+def test_a_question_whose_ticket_could_not_be_handed_over_is_not_asked_again(world, monkeypatch):
+    def fail(*_):
+        raise OSError("Linear is down")
+
+    world.answer = ask()
+    with monkeypatch.context() as m:
+        m.setattr(world.linear, "move", fail)
+        with pytest.raises(OSError):
+            epic.main()
+    epic.main()
+    assert len(world.linear.asked) == len(world.pushes) == 1
 
 
 def test_a_question_on_another_ticket_is_not_asked(world):
     world.answer = ask("ABC-9")
     with pytest.raises(SystemExit, match="ABC-9 was not asked"):
         epic.main()
-    assert not world.linear.posts and not world.pushes
+    assert not world.linear.asked and not world.pushes
 
 
 @pytest.mark.parametrize("error", [urllib.error.URLError("https://push.example/topic"), ValueError("https://push.example/topic"), http.client.InvalidURL("https://push.example/topic")])
@@ -181,7 +245,7 @@ def test_a_failed_push_is_sent_again_holds_nothing_up_and_never_shows_its_url(wo
     world.answer = NOTHING
     monkeypatch.setattr(epic.urllib.request, "urlopen", sent)
     epic.main()
-    assert len(world.pushes) == 1 and len(world.linear.posts) == 1
+    assert len(world.pushes) == 1 and len(world.linear.asked) == 1
 
 
 def test_a_question_is_asked_and_pushed_when_the_rest_of_the_pass_fails(world, monkeypatch):
@@ -192,7 +256,7 @@ def test_a_question_is_asked_and_pushed_when_the_rest_of_the_pass_fails(world, m
     monkeypatch.setattr(epic, "keep_note", fail)
     with pytest.raises(OSError):
         epic.main()
-    assert len(world.linear.posts) == 1 and len(world.pushes) == 1
+    assert len(world.linear.asked) == 1 and len(world.pushes) == 1
 
 
 @pytest.mark.parametrize("also", ["['ABC-3', 7]", "- ABC-3\n- abc-7"])
@@ -277,7 +341,7 @@ def test_the_session_can_only_read_linear_and_gets_no_push_url(tmp_path, monkeyp
 def test_every_ticket_it_writes_of_is_in_backticks(world, written, kept):
     world.answer = ask(body=written) | {"note": written, "edits": [{"ticket": "ABC-3", "old": "Waits.", "new": written}]}
     epic.main()
-    assert world.linear.posts == [("ABC-2", kept), ("ABC-1", f"{epic.NOTE}\n\n{kept}")]
+    assert world.linear.asked == [("ABC-2", kept)] and world.linear.posts == [("ABC-1", f"{epic.NOTE}\n\n{kept}")]
     assert world.linear.tickets["ABC-3"]["description"] == f"{kept}\n\n## Done when\n\nIt works."
 
 
@@ -362,7 +426,7 @@ def test_nothing_is_done_when_the_epic_changed_during_the_session(world, monkeyp
         elif change == "also removed":
             monkeypatch.setitem(CONFIG, "epic.also", "")
         else:
-            world.linear.tickets["ABC-1"]["comments"]["nodes"].append({"id": "n", "body": "Stop.", "createdAt": "1", "updatedAt": "t", "user": {"id": "ada"}})
+            world.linear.tickets["ABC-1"]["comments"]["nodes"].append({"id": "n", "body": "Stop.", "updatedAt": "t", "user": {"id": "ada"}})
         world.during = lambda: None
 
     world.during = during
@@ -384,21 +448,18 @@ def test_a_question_waits_for_the_answer_to_the_last_and_is_never_repeated(world
     again("Which one?")
     again("Which one?")
     again("Should it be A or B?")  # perhaps the same in other words
-    assert len(world.linear.posts) == len(world.pushes) == 1
-    world.linear.tickets["ABC-2"]["comments"]["nodes"].append({"id": "ci", "body": "Build passed.", "createdAt": "3", "updatedAt": "3", "user": None})
-    again("Or C?")
-    assert len(world.pushes) == 1
-    world.linear.tickets["ABC-2"]["comments"]["nodes"].append({"id": "a", "body": "A.", "createdAt": "1", "updatedAt": "3", "user": {"id": "ada"}})
+    assert len(world.linear.asked) == len(world.pushes) == 1
+    world.linear.tickets["ABC-2"]["state"]["name"] = "Backlog"  # the owner took it back, or its planner did with the answer
     again("which one")
     assert len(world.pushes) == 1
     again("And when?")
-    assert len(world.linear.posts) == len(world.pushes) == 2
+    assert len(world.linear.asked) == len(world.pushes) == 2
 
 
 def test_one_pass_asks_one_question_on_a_ticket(world):
     world.answer = NOTHING | {"questions": ask(body="A?")["questions"] + ask(body="B?")["questions"] + ask("ABC-3", "A?")["questions"]}
     epic.main()
-    assert world.linear.posts == [("ABC-2", "A?"), ("ABC-3", "A?")]
+    assert world.linear.asked == [("ABC-2", "A?"), ("ABC-3", "A?")]
 
 
 def test_a_ticket_of_another_team_is_not_moved_and_does_not_end_the_pass(world):
