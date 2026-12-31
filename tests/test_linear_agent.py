@@ -1,5 +1,7 @@
 """The Linear agent service: what it queues, what it starts, and one ticket worked end to end by a stub `claude`."""
 
+import hashlib
+import hmac
 import json
 import shutil
 import subprocess
@@ -693,18 +695,138 @@ def test_check_that_hangs_is_ended_with_what_it_started(tmp_path, db, project, m
 
 def test_health_check_reports_a_stuck_queue(tmp_path, db, project, monkeypatch):
     agent = service(tmp_path, FakeLinear())
-    server = receiver.make_server(("127.0.0.1", 0), tmp_path / "agent.db", "secret", OWNER, None, agent.healthy)
+    server = receiver.make_server(("127.0.0.1", 0), tmp_path / "agent.db", "secret", OWNER, None, agent.healthy, None, agent.wake)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/"
     assert urllib.request.urlopen(url).status == 200
     agent.passed -= runner.HEALTHY_S
     with pytest.raises(urllib.error.HTTPError, match="503"):
         urllib.request.urlopen(url)
+    monkeypatch.setattr(agent, "is_due", lambda _: False)  # a look waits for its commands with time.sleep
     monkeypatch.setattr(runner.time, "sleep", lambda _: sys.exit())  # ends the loop after one pass
     with pytest.raises(SystemExit):
         agent.loop()
     assert urllib.request.urlopen(url).status == 200
     server.shutdown()
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Time that moves only when a test moves it."""
+    now = [1_000_000.0]
+    monkeypatch.setattr(runner.time, "time", lambda: now[0])
+    return now
+
+
+def looks(agent, clock, seconds):
+    clock[0] += seconds
+    return [what for what in runner.LOOKS if agent.is_due(what)]
+
+
+def test_looks_often_until_webhooks_come_and_at_once_when_one_does(tmp_path, project, clock):
+    agent = service(tmp_path, FakeLinear())
+    assert looks(agent, clock, 0) == ["tickets", "epic", "pulls"]
+    agent.wake("linear", False)  # not the kind that shows changes to tickets arrive
+    assert looks(agent, clock, 6) == ["tickets"]
+    assert looks(agent, clock, 61) == ["tickets"]
+    agent.wake("linear", True)
+    assert looks(agent, clock, 6) == ["tickets"]
+    assert looks(agent, clock, 200) == []
+    assert looks(agent, clock, 31) == ["epic", "pulls"]
+    assert looks(agent, clock, 1500) == ["pulls"]
+    assert "tickets" in looks(agent, clock, 101)  # for a webhook that got lost
+
+
+def test_a_burst_of_webhooks_brings_one_look(tmp_path, project, clock):
+    agent = service(tmp_path, FakeLinear())
+    looks(agent, clock, 0)
+    clock[0] += 1000
+    seen = []
+    for _ in range(100):
+        agent.wake("linear", True)
+        agent.wake("github", True)
+        seen += looks(agent, clock, 2)
+    assert (seen.count("epic"), seen.count("pulls")) == (1, 4)
+
+
+def test_pulls_are_looked_at_until_they_are_past_their_quiet_period(tmp_path, project, clock):
+    agent = service(tmp_path, FakeLinear())
+    looks(agent, clock, 0)
+    agent.wake("github", True)
+    assert "pulls" in looks(agent, clock, 61)
+    seen = [clock[0] for _ in range(10) if "pulls" in looks(agent, clock, 301)]
+    assert clock[0] - 3010 + runner.QUIET_S < seen[-1] < clock[0]
+
+
+def test_a_look_that_fails_is_soon_made_again(tmp_path, db, project, clock, monkeypatch):
+    agent = service(tmp_path, FakeLinear())
+    agent.wake("linear", True)
+
+    def fail():
+        raise OSError("Linear is down")
+
+    monkeypatch.setattr(agent, "pick", fail)
+    monkeypatch.setattr(runner.time, "sleep", lambda _: sys.exit())
+    with pytest.raises(SystemExit):
+        agent.loop()
+    assert "tickets" in looks(agent, clock, 61)
+
+
+def test_webhooks_wake_it_only_when_they_are_signed(tmp_path):
+    woken = []
+    server = receiver.make_server(("127.0.0.1", 0), tmp_path / "agent.db", "secret", OWNER, None, None, "hub", lambda *woke: woken.append(woke))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def post(header, secret, body, prefix=""):
+        signature = prefix + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/", body, {header: signature})
+        try:
+            return urllib.request.urlopen(request).status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    issue = b'{"type": "Issue", "action": "update"}'
+    assert post("Linear-Signature", "secret", issue) == 200 and woken == [("linear", True)]
+    assert post("X-Hub-Signature-256", "hub", b"{}", "sha256=") == 200 and woken == [("linear", True), ("github", False)]
+    assert post("Linear-Signature", "hub", issue) == 401
+    assert post("X-Hub-Signature-256", "secret", b"{}", "sha256=") == 401
+    assert woken == [("linear", True), ("github", False)]
+    server.shutdown()
+
+
+def test_a_github_webhook_is_refused_without_a_secret(tmp_path):
+    server = receiver.make_server(("127.0.0.1", 0), tmp_path / "agent.db", "secret", OWNER, None, None, None, None)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    signature = "sha256=" + hmac.new(b"", b"{}", hashlib.sha256).hexdigest()
+    with pytest.raises(urllib.error.HTTPError, match="401"):
+        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{server.server_port}/", b"{}", {"X-Hub-Signature-256": signature}))
+    server.shutdown()
+
+
+def test_a_pass_over_the_epic_runs_beside_the_queue_and_again_soon_when_it_fails(tmp_path, project, clock, monkeypatch):
+    agent = service(tmp_path, FakeLinear())
+    agent.look_after_epic()
+    assert agent.epic is None  # no epic is configured
+    (project / ".korg.yml").write_text((project / ".korg.yml").read_text() + "epic:\n  parent: ABC-1\n")
+    ran = []
+
+    def run(command, env, **options):
+        ran.append((command, env))
+        raise subprocess.CalledProcessError(1, "epic.py")
+
+    looks(agent, clock, 0)
+    agent.wake("linear", True)
+    looks(agent, clock, 31)
+    agent.epic_env = {"PUSH": "url"}
+    monkeypatch.setattr(agent, "scoped", lambda *_: ["scope"])
+    monkeypatch.setattr(runner, "config", lambda key: "ABC-1")
+    monkeypatch.setattr(runner.subprocess, "run", run)
+    agent.look_after_epic()
+    agent.epic.join()
+    command, env = ran[0]
+    assert command[0] == "scope" and command[-1].name == "epic.py"
+    assert env["PUSH"] == "url" and env["STATE_DIRECTORY"] == str(tmp_path) and "GH_TOKEN" not in env
+    assert "epic" in looks(agent, clock, 601)
 
 
 def test_pr_that_stays_broken_goes_to_the_owner_until_they_answer(tmp_path, db, project):

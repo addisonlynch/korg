@@ -52,9 +52,12 @@ def render(entry):
         elif kind == "tool_use":
             given = part["input"]
             if part["name"] == "StructuredOutput":
-                out.append(f"{BOLD}Reply ({clean(str(given.get('next')))}):{PLAIN}\n{clean(str(given.get('reply')))}")
+                if "reply" in given:
+                    out.append(f"{BOLD}Reply ({clean(str(given.get('next')))}):{PLAIN}\n{clean(str(given['reply']))}")
+                else:  # a pass over an epic
+                    out.append(f"{BOLD}Result:{PLAIN}\n{clean(json.dumps(given, indent=1))}")
                 continue
-            what = next((given[k] for k in ("command", "file_path", "description", "skill", "pattern", "query") if given.get(k)), "")
+            what = next((given[k] for k in ("command", "file_path", "description", "skill", "pattern", "query") if given.get(k)), json.dumps(given))
             doing = f"{part['name']} {given.get('description') or what}"
             out.append(f"{BOLD}● {clean(part['name'])}{PLAIN} {short(str(what))}")
         elif kind == "tool_result":
@@ -93,7 +96,7 @@ def entries(file):
 
 
 def main(name, session, pid, start):
-    print(f"\033]0;{name}\007{DIM}Watching {name}. Read-only: to talk to it, reply in the ticket's thread.{PLAIN}")
+    print(f"\033]0;{name}\007{DIM}Watching {name}. Read-only: to talk to it, reply in Linear.{PLAIN}")
     status("working", name)
     file, left_out = None, False
     while True:
@@ -120,8 +123,8 @@ def main(name, session, pid, start):
         time.sleep(0.5)
     if file is None:
         print(f"{RED}Found no transcript of session {session} in ~/.claude/projects.{PLAIN}")
-    print(f"{BOLD}The run ended.{PLAIN} Its result is in the ticket's thread. To go on in its conversation: cd {os.getcwd()} && claude --resume {session}")
-    status("done", name, "The run ended; its result is in the ticket's thread")
+    print(f"{BOLD}The run ended.{PLAIN} Its result is in Linear. To go on in its conversation: cd {os.getcwd()} && claude --resume {session}")
+    status("done", name, "The run ended; its result is in Linear")
     time.sleep(LINGER_S)
 
 

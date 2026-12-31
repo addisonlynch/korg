@@ -10,10 +10,10 @@ A ticket has two kinds of session, each resumed for every later turn:
 - The **builder** writes the code, one session per ticket. Its model is the ticket's `model:` label, or Opus. A label for
   another model starts a new session; removing the label does not. It never builds a `model:fable` ticket.
 
-The service is three files:
+The service is three files, and `epic.py`, beside them, [looks after an epic](#look-after-an-epic):
 
-- `plugins/korg/linear-agent/receiver.py` checks each webhook's signature and sender, and queues it in SQLite. Only the account
-  in `LINEAR_AGENT_OWNER_ID` can message or stop a session.
+- `plugins/korg/linear-agent/receiver.py` checks each webhook's signature, and queues messages to the agent in SQLite. Only the
+  account in `LINEAR_AGENT_OWNER_ID` can message or stop a session. Any other webhook only says when to look.
 - `plugins/korg/linear-agent/runner.py` reads `Ready`, runs the jobs and posts each reply in the ticket's thread.
 - `plugins/korg/linear-agent/watch.py` shows a run in a Rex tab ([below](#watch-it-work)).
 
@@ -25,9 +25,16 @@ The service is three files:
 | Reply in the thread | Answers, during a build too. A change to an open PR goes to the builder as its next turn |
 | Send a stop request | Ends the ticket's runs. A ticket that came from `Ready` goes to `Backlog` |
 
+## When it looks
+
+A change in Linear or on GitHub sends a webhook, and the service then reads what is true now and acts on that. So a webhook
+that comes twice, late or out of order does no harm. For one that never comes, it looks every 30 minutes anyway. Until an
+issue change from Linear, or a workflow run from GitHub, has arrived since the start, it looks more often: at tickets every
+minute, at the epic every ten and at PRs every five. So it works without webhooks, only slower.
+
 ## The queue
 
-`Ready` in Linear is the queue, read once a minute. A ticket there waits until every ticket that blocks it is completed
+`Ready` in Linear is the queue. A ticket there waits until every ticket that blocks it is completed
 and a slot is free, the highest priority first. Two builds and one message run at once. Whoever can move a ticket in the
 team can start a build this way.
 
@@ -53,11 +60,12 @@ on GitHub. One that wrote nothing, or a `spike`, can also end with a question or
 service sends the builder back to finish, in the same session, and says so in the thread. The ticket goes to
 `Needs Human` after three turns, or when two in a row end with a question.
 
-A PR that the agent built and that stays in `In Review` is looked at every five minutes. When it conflicts with the
-default branch, a workflow failed on its last commit or was cancelled before it ever finished there, or
-`commands.merge_check` fails, the builder gets another turn on it, once no check is running and nothing has happened on
-the PR for 20 minutes. After three such turns in a day the ticket goes to `Needs Human`. A stop request ends this until
-the next build, and the label `no-auto-review` on the PR for good. Review findings are left to the review workflow.
+A PR that the agent built and that stays in `In Review` is looked at when something happens on GitHub, and every five
+minutes for half an hour after. When it conflicts with the default branch, a workflow failed on its last commit or was
+cancelled before it ever finished there, or `commands.merge_check` fails, the builder gets another turn on it, once no
+check is running and nothing has happened on the PR for 20 minutes. After three such turns in a day the ticket goes to
+`Needs Human`. A stop request ends this until the next build, and the label `no-auto-review` on the PR for good. Review
+findings are left to the review workflow.
 
 `commands.merge_check` is for what breaks only once two PRs are both merged, such as two migrations with one number: no
 conflict, and each PR's own checks pass. It runs with `sh` in a copy of the PR's files merged with the latest default
@@ -88,6 +96,43 @@ tab is read-only; to talk to a running build, reply in the ticket's thread. It c
 last line is the command that goes on in the run's conversation by hand: use it only while the ticket has no run. A run
 whose tab fails to open goes on, and the journal says why.
 
+## Look after an epic
+
+`agent-epic` works an epic in one of two ways. Up to four children that belong in one PR are built together, by a run on the
+parent (`order` and `check`). Anything else, spikes included, goes ticket by ticket, and `agent-epic pass` moves it along.
+
+A pass looks after the epic in `.korg.yml` (`epic`, in the [README](../README.md#configure)): the parent, its children and
+the tickets `epic.also` names. It builds nothing. A Claude session on Sonnet, which can only read tickets, returns what
+`epic.md` asks of it, and the program makes the changes:
+
+- When a ticket is done or a spike's findings are posted, the descriptions of the tickets that waited on it are updated.
+- Of the tickets that the session says nothing holds back, the program checks each one and moves at most three a pass from
+  `Backlog` to `Ready`, where the service builds them, while fewer than five are between `Ready` and their merge, blocked
+  ones in `Ready` aside. A ticket whose description could not be updated is not moved, and no pass can change the "Done
+  when" or anything below it.
+- A question for the owner becomes a comment on the ticket it is about, and is then pushed once. A ticket has one open
+  question at a time: the next waits until someone comments on the ticket.
+- One note on the parent is edited in place.
+
+When the epic changes while the session runs, nothing it returned is done, and the next pass starts again.
+
+The service looks half a minute after a change in Linear, but not twice in five minutes, and one pass runs at a time. A
+session starts only when a ticket of the epic changed since the last pass that succeeded, and at most 50 times a UTC day;
+the owner gets one push when that limit is reached. A build's own steps, from `Ready` to its merge, do not count as a
+change. The set grows only when someone adds a child or edits `epic.also`: Linear relates every ticket that a note
+mentions, so related tickets are not in it, and the program writes ticket ids as code.
+
+`epic.push_url_env` names an environment variable that holds an ntfy topic's URL. Anyone who knows the topic can read it, so
+keep the URL in a file on the machine with mode 600. Without the key, questions are only on the tickets.
+
+Put the URL in the unit's environment, with `EnvironmentFile=%h/.config/<project>/epic.env`. The service keeps it from
+every session; restart the unit after a change to `epic.push_url_env`. With `LINEAR_AGENT_REX_SESSION`, each pass opens a
+tab to watch, as a run does (above). The unit's journal says why nothing was done, what moved and what was refused.
+
+`epic.json`, beside `LINEAR_AGENT_DB`, remembers the last pass and the questions asked. Deleting it forces a pass, and forgets
+the questions. `agent-epic pass` makes one by hand: it needs `LINEAR_AGENT_SECRETS`, that directory as `STATE_DIRECTORY`, and
+the push URL's variable.
+
 ## What it reads
 
 From the project's main checkout, which is its working directory:
@@ -102,6 +147,8 @@ From the file `LINEAR_AGENT_SECRETS` names, outside the checkout, one `NAME=valu
 - `GH_READ_TOKEN`, a fine-grained GitHub token for the repository with read access to contents, pull requests, issues,
   actions and commit statuses. The service and the planner use it.
 - `GH_PUSH_TOKEN`, the same with write access to contents, pull requests and issues. Only the builder gets it.
+
+- `GITHUB_WEBHOOK_SECRET`, optional: the secret of the repository's webhook.
 
 A session runs under the service's account, so it can still open that file.
 
@@ -148,8 +195,11 @@ not to merge, deploy or push to the default branch. Back that with `deny` rules 
    Cap the slice once, below what the machine can spare: `systemctl --user set-property linear-agent.slice MemoryMax=10G`.
 
 3. Give the port a public HTTPS address, and check that `curl -i -d '{}' <url>` answers 401.
-4. On the app's page in Linear, set that address as the webhook, with the agent session events category. Do this after
-   the steps above: subscribing turns on the agent UI at once.
+4. On the app's page in Linear, set that address as the webhook, with the agent session events category and the
+   issue and comment data changes. Do this after the steps above: subscribing turns on the agent UI at once.
+   Then add a webhook to the repository on GitHub, with the same address, content type `application/json`, a new random
+   secret, which is also `GITHUB_WEBHOOK_SECRET`, and the events pull requests,
+   pull request reviews, issue comments, pushes and workflow runs.
 5. Have another machine watch it, since it cannot report its own end. A `GET` of the address answers 200, or 503 when the
    queue has been stuck for ten minutes. A scheduled workflow in the project will do: GitHub emails a failed one to
    whoever last changed its schedule.
