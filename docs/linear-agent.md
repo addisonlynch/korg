@@ -196,7 +196,7 @@ not to merge, deploy or push to the default branch. Back that with `deny` rules 
 
 3. Give the port a public HTTPS address, and check that `curl -i -d '{}' <url>` answers 401.
 4. On the app's page in Linear, set that address as the webhook, with the agent session events category and the
-   issue, comment and issue label data changes. Do this after the steps above: subscribing turns on the agent UI at once.
+   issue and comment data changes. Do this after the steps above: subscribing turns on the agent UI at once.
    Then add a webhook to the repository on GitHub, with the same address, content type `application/json`, a new random
    secret, which is also `GITHUB_WEBHOOK_SECRET`, and the events pull requests,
    pull request reviews, issue comments, pushes and workflow runs.

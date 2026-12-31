@@ -345,7 +345,7 @@ def make_pass(linear, names, url, path, state):
 
     prompt = Path(__file__).with_name("epic.md").read_text()
     values = {
-        "agent": agent, "owner": owner, "parent": parent, "cap": str(READY_A_PASS), "asked": ", ".join(asked) or "none",
+        "agent": agent, "owner": owner, "parent": parent, "cap": str(READY_A_PASS), "outstanding": str(OUTSTANDING), "asked": ", ".join(asked) or "none",
         "others": ", ".join(f"`{ticket}`" for ticket in watched if ticket != parent) or "none",
         "refused": "\n".join(f"- {reason}" for reason in state["refused"]) or "- nothing",
     }  # fmt: skip

@@ -27,8 +27,9 @@ passes. Leave it empty when nothing in it would change.
   change to a "Done when" or to anything below it, so add what is new above it. Never change a goal, a decision, a scope
   or a "Done when". When the findings make one of those wrong, ask {owner}.
 - **Return a ticket in `ready`** when all of these hold. The program moves at most {cap} a pass from Backlog to `Ready`,
-  in your order, after you end, and it is built within a minute. In your note, say you asked for the move, not that it
-  is made.
+  in your order, after you end, and none while {outstanding} of the epic's tickets are between `Ready` and their merge.
+  One that did not fit stays in Backlog: return it again. A moved one is built within a minute. In your note, say you
+  asked for the move, not that it is made.
   - Everything that blocks it, by a relation or in its text, is Done.
   - It has a "Done when" or acceptance criteria, checkable ones when it will change code, and leaves nothing open that
     only {owner} can decide.
