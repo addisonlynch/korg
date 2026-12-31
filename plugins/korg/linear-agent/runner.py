@@ -6,6 +6,7 @@ the unit runs them with the system Python, outside every venv.
 """
 
 import contextlib
+import fcntl
 import json
 import logging
 import os
@@ -142,7 +143,7 @@ def git(*args, cwd=None):
 
 
 def read_secrets(path):
-    """Only SECRETS: the rest would reach the sessions, and an Anthropic key there bills them."""
+    """Only the names listed above: the rest would reach the sessions, and an Anthropic key there bills them."""
     pairs = (line.strip().partition("=") for line in path.read_text().splitlines())
     found = {name: value.strip("\"'") for name, _, value in pairs if name in SECRETS + OPTIONAL_SECRETS}
     if missing := [name for name in SECRETS if not found.get(name)]:
@@ -212,7 +213,9 @@ def open_tab(label, name, claude_id, pid, start, cwd):
     command = [sys.executable, str(Path(__file__).with_name("watch.py")), name, claude_id, str(pid), str(start)]
     args = {"label": label, "name": name, "command": command, "cwd": str(cwd)}
     try:
-        output(["rex", "--autostart=false", "do", "-e", TAB, "--args", json.dumps(args)], timeout=20)
+        with Path(__file__).open() as lock:  # two runs starting together would each make the session; a pass is another process
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            output(["rex", "--autostart=false", "do", "-e", TAB, "--args", json.dumps(args)], timeout=20)
     except (OSError, subprocess.SubprocessError) as e:
         log.warning("%s: no Rex tab: %s", name, getattr(e, "stderr", None) or e)
 
@@ -227,7 +230,6 @@ class Runner:
         self.unit = own_unit()
         self.processes, self.stopping, self.lock = {}, set(), threading.Lock()  # job id: (session id, process)
         self.worktrees = threading.Lock()
-        self.tabs = threading.Lock()
         self.moves = threading.Lock()  # held from reading a ticket's state to setting it
         self.interrupted = set()  # ids of the jobs a restart cut short
         self.due, self.heard = dict.fromkeys(LOOKS, 0.0), set()  # when to look next, and whose webhooks have come
@@ -976,10 +978,6 @@ class Runner:
             "-p", f"BindsTo={self.unit}", "-p", f"After={self.unit}", "-p", "TimeoutStopSec=10", "--",
         ]  # fmt: skip
 
-    def show(self, *run):
-        with self.tabs:  # two runs starting together would each make the session
-            open_tab(*run)
-
     def run(self, session, job, message, claude_id, model, follow):
         """One turn of a Claude session: its structured output, or None when the owner stopped it."""
         sid, ticket, role = session["id"], session["ticket"], "builder" if job["kind"] == "build" else "planner"
@@ -1046,7 +1044,7 @@ class Runner:
             log.info("%s %s: claude session %s on %s, in %s", ticket, job["kind"], claude_id, model, scope)
             if label := os.environ.get("LINEAR_AGENT_REX_SESSION"):
                 shown = (label, f"{ticket} {role}", claude_id, process.pid, start, worktree)
-                threading.Thread(target=self.show, args=shown, daemon=True).start()
+                threading.Thread(target=open_tab, args=shown, daemon=True).start()
             while True:
                 try:
                     process.wait(timeout=HEARTBEAT_S)

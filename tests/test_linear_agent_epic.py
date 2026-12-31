@@ -1,4 +1,4 @@
-"""The timed passes over an epic: when one is made, what it may change, and that a question is pushed once."""
+"""The passes over an epic: when one is made, what it may change, and that a question is pushed once."""
 
 import copy
 import http.client
@@ -398,7 +398,15 @@ def test_a_question_waits_for_the_answer_to_the_last_and_is_never_repeated(world
 def test_one_pass_asks_one_question_on_a_ticket(world):
     world.answer = NOTHING | {"questions": ask(body="A?")["questions"] + ask(body="B?")["questions"] + ask("ABC-3", "A?")["questions"]}
     epic.main()
-    assert world.linear.posts == [("ABC-2", "A?")]
+    assert world.linear.posts == [("ABC-2", "A?"), ("ABC-3", "A?")]
+
+
+def test_a_ticket_of_another_team_is_not_moved_and_does_not_end_the_pass(world):
+    world.linear.add("XYZ-4")
+    world.linear.children.append("XYZ-4")
+    world.answer = NOTHING | {"ready": ["XYZ-4", "ABC-2"]}
+    epic.main()
+    assert world.linear.moves == ["ABC-2"]
 
 
 def test_a_grandchild_that_finishes_starts_a_pass(world):

@@ -127,7 +127,7 @@ def fingerprint(me, watched, asked):
 
 def load(path):
     state = json.loads(path.read_text()) if path.exists() else {"seen": None, "pushed": []}
-    # asked: the words of each question. pending: those on their tickets and not pushed yet. refused: what the last pass
+    # asked: the ticket and the words of each question. pending: those on their tickets and not pushed yet. refused: what the last pass
     # returned that was not done.
     state = {"asked": [], "pending": [], "refused": [], "retried": None, "notes": {}} | state
     today = datetime.datetime.now(datetime.UTC).date().isoformat()
@@ -184,19 +184,19 @@ def ask(questions, linear, me, watched, path, state):
     """Returns why each question on a ticket outside the epic was not asked. Repeated ones are only logged: an answer starts
     another pass. The session may not know its own question in other words, so a ticket has one open at a time."""
     refused, asked, posted_on = [], asked_ids(state), set()
-    old = [words(c["body"]) for ticket in watched.values() for c in ticket["comments"]["nodes"] if c["id"] in asked]
+    old = [[name, words(c["body"])] for name, ticket in watched.items() for c in ticket["comments"]["nodes"] if c["id"] in asked]
     for question in questions:
         ticket, body = question["ticket"], unlinked(question["body"], watched)
         if ticket not in watched:
             refused.append(f"the question on {ticket} was not asked: it is not one of the epic's tickets")
-        elif words(body) in old + state["asked"]:
+        elif [ticket, words(body)] in old + state["asked"]:
             log.warning("not asked on %s, since it was asked before: %s", ticket, question["ask"])
         elif ticket in posted_on or unanswered(watched[ticket]["comments"]["nodes"], asked, me):
             log.warning("not asked on %s, since another question there has no answer yet: %s", ticket, question["ask"])
         else:
             posted = linear.post_comment(linear.issue(ticket), body)
             posted_on.add(ticket)
-            state["asked"].append(words(body))
+            state["asked"].append([ticket, words(body)])
             state["pending"].append({"id": posted, "ticket": ticket, "ask": question["ask"], "url": watched[ticket]["url"]})
             save(path, state)
     return refused
@@ -259,6 +259,8 @@ def keep_note(text, linear, me, parent, watched, state):
 
 def why_not(issue):
     """What keeps a ticket from being moved to Ready, or None."""
+    if not issue["identifier"].startswith(f"{config('linear.team')}-"):
+        return "it belongs to another team"
     if issue["state"]["name"] != "Backlog":
         return f"it is in {issue['state']['name']}"
     if open_children(issue):  # the agent would move them all to Ready with it, past the cap
